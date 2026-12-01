@@ -4,8 +4,8 @@
 
 **Blocked by:** 04, 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] clean-environment install verified
-- [ ] smoke test: real Codex delegation, rejection + correction, simulated quota → Sonnet fallback
-- [ ] measured results recorded without invented numbers
+- [x] clean-environment install verified
+- [x] smoke test: real Codex delegation, rejection + correction, simulated quota → Sonnet fallback
+- [x] measured results recorded without invented numbers
