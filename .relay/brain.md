@@ -12,6 +12,8 @@
 
 ## Conventions
 
+- [verified] Pass criteria as --criterion="..." when the text starts with a dash; parseArgs reads a leading -- as a flag (t005)
+
 ## Design
 
 ## Lessons

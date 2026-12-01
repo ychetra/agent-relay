@@ -38,7 +38,7 @@ Model-invocable skills you may load when they fit: `tdd`, `diagnosing-bugs`, `co
 - Ask the user only when an ambiguity changes what gets built and code/docs can't settle it. Otherwise decide, and say what you assumed.
 - Write **acceptance criteria**, each checkable from the diff or a command ("`npm test` passes", "`GET /x` returns 404 for unknown id", "`parseDate('')` throws").
 - Write a brief file (scratchpad) with: goal, constraints, the relevant files/functions to start from, the methodology instruction, anything the executor would otherwise rediscover. Reference files by path; don't paste documents.
-- `R task create --title "…" --criterion "…" [--criterion …] --brief-file <f> --kind <kind> [--verify "<cmd>"] [--isolate] [--sandbox]`
+- `R task create --title "…" --criterion="…" [--criterion="…" …] --brief-file <f> --kind <kind> [--verify="<cmd>"] [--isolate] [--sandbox]` (always use the `=` form: a value starting with `-` is otherwise read as a flag)
   - `--isolate` for tasks that run in parallel or are risky to the current tree.
   - `--sandbox` only for work that needs OS isolation (untrusted code, risky scripts) and only if `sandcastle.enabled`.
 
