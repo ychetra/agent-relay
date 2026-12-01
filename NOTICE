@@ -1,0 +1,16 @@
+AgentRelay is licensed under the MIT License. See LICENSE.
+
+AgentRelay integrates with the following upstream projects without vendoring
+their code.
+
+- OpenAI Codex plugin for Claude Code (Apache-2.0). AgentRelay invokes its
+  installed codex-companion.mjs script.
+  https://github.com/openai/codex-plugin-cc
+- Matt Pocock's skills (MIT). AgentRelay references skills by name and only
+  suggests user-invoked skills. The user invokes those skills explicitly.
+  https://github.com/mattpocock/skills
+- Sandcastle (@ai-hero/sandcastle, MIT). The optional backend is designed to
+  resolve the package from the user's project.
+  https://github.com/mattpocock/sandcastle
+
+Trademarks belong to their respective owners.
