@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { checkCodex } from './codex.mjs';
 import { defaults, loadConfig } from './config.mjs';
+import { prepareSandcastle } from './sandcastle.mjs';
 import { hasCode, now, relayPath, repoRoot, writeAtomic } from './store.mjs';
 
 /** @typedef {import('./codex.mjs').ProviderError} ProviderError */
@@ -48,9 +49,10 @@ export function routeAfterProviderError(root, reason, config, since) {
  * @param {import('./store.mjs').Task} task
  * @param {typeof defaults} config
  * @param {Routing['executor']} [explicit]
- * @returns {Routing | Fallback}
+ * @returns {Routing | Fallback | {backend: 'sandcastle'}}
  */
 export function route(root, task, config, explicit) {
+  if (task.sandbox) return { backend: 'sandcastle' };
   if (explicit) return { executor: explicit, reason: 'explicit' };
   const { codex } = loadHealth(root);
   const failures = task.attempts.filter((attempt) => attempt.executor === 'codex' && 'outcome' in attempt
@@ -62,7 +64,7 @@ export function route(root, task, config, explicit) {
   return fallback(config, reason);
 }
 
-export function doctor() {
+export async function doctor() {
   let root;
   try {
     root = repoRoot();
@@ -77,11 +79,17 @@ export function doctor() {
     fallbackEnabled: config.executors.fallback.enabled,
     sandcastleEnabled: config.sandcastle.enabled,
   };
-  const ok = checks.git && checks.node && checks.codexCompanion && checks.codexReady && checks.codexAuth;
+  const codexReady = checks.git && checks.node && checks.codexCompanion && checks.codexReady && checks.codexAuth;
+  let sandcastleReady;
+  if (root && config.sandcastle.enabled) {
+    const prepared = await prepareSandcastle(root, config.sandcastle);
+    sandcastleReady = !('reason' in prepared);
+    if ('close' in prepared) await prepared.close();
+  }
   let health = root ? loadHealth(root) : emptyHealth();
-  if (root && ok && (health.codex.reason === 'auth' || health.codex.reason === 'missing')) {
+  if (root && codexReady && (health.codex.reason === 'auth' || health.codex.reason === 'missing')) {
     health = emptyHealth();
     saveHealth(root, health);
   }
-  return { ok, checks, health };
+  return { ok: codexReady && sandcastleReady !== false, checks: { ...checks, sandcastleReady }, health };
 }

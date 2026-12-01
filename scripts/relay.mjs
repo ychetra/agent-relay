@@ -34,7 +34,7 @@ async function main([command, ...args]) {
     }
     case 'doctor':
       parseArgs({ args });
-      printJson(doctor());
+      printJson(await doctor());
       break;
     case 'task': {
       const [subcommand, ...taskArgs] = args;
@@ -48,6 +48,7 @@ async function main([command, ...args]) {
           kind: { type: 'string' },
           verify: { type: 'string', multiple: true },
           isolate: { type: 'boolean' },
+          sandbox: { type: 'boolean' },
         },
       });
       printJson(await plan(repoRoot(), values));
