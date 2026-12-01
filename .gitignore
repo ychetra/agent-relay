@@ -1,0 +1,8 @@
+node_modules/
+.relay/tasks/
+.relay/runs/
+.relay/locks/
+.relay/worktrees/
+.relay/health.json
+*.log
+.DS_Store
