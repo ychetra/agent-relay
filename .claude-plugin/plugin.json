@@ -1,6 +1,6 @@
 {
   "name": "agent-relay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Claude plans, Codex builds, Claude verifies, the project remembers. Bounded delegate-verify-correct loop with Sonnet fallback, project brain and optional Sandcastle isolation.",
   "author": { "name": "AgentRelay contributors" },
   "license": "MIT",

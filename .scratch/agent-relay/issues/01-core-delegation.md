@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `init` creates `.relay/config.json`, `.relay/brain.md`, `.relay/.gitignore`; re-running is a no-op
-- [ ] `task create` stores title, criteria, kind, baseCommit, workspace; status `planned`
-- [ ] `delegate` runs `codex-companion task --write [--model] [--effort] --prompt-file <brief>` in the workspace, records the attempt, task → `awaiting-evaluation`
-- [ ] Brief file contains goal, criteria, context pointers, rules and the `<relay-report>` contract
-- [ ] Companion path from `AGENT_RELAY_CODEX_COMPANION` or `installed_plugins.json`; missing → clear error
-- [ ] Tests with the fake companion pass; `npm run typecheck` passes
+- [x] `init` creates `.relay/config.json`, `.relay/brain.md`, `.relay/.gitignore`; re-running is a no-op
+- [x] `task create` stores title, criteria, kind, baseCommit, workspace; status `planned`
+- [x] `delegate` runs `codex-companion task --write [--model] [--effort] --prompt-file <brief>` in the workspace, records the attempt, task → `awaiting-evaluation`
+- [x] Brief file contains goal, criteria, context pointers, rules and the `<relay-report>` contract
+- [x] Companion path from `AGENT_RELAY_CODEX_COMPANION` or `installed_plugins.json`; missing → clear error
+- [x] Tests with the fake companion pass; `npm run typecheck` passes

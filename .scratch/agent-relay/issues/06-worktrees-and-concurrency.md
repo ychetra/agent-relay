@@ -4,12 +4,12 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] dirty main tree at task create → task auto-isolated; user's uncommitted files untouched after delegate/rollback
-- [ ] checkpoint commit per attempt on `relay/<id>`; `rollback` restores a checkpoint in that worktree only
-- [ ] two isolated tasks delegated concurrently both succeed and touch only their own worktrees
-- [ ] two in-place tasks delegated concurrently: second refused with lock error
-- [ ] third concurrent task refused when maxParallel=2
-- [ ] integrate refused for non-accepted, protected branch, dirty tree; succeeds otherwise
-- [ ] integrate conflict → main tree clean, task `correcting` with conflict feedback; after resolution, integrate succeeds
+- [x] dirty main tree at task create → task auto-isolated; user's uncommitted files untouched after delegate/rollback
+- [x] checkpoint commit per attempt on `relay/<id>`; `rollback` restores a checkpoint in that worktree only
+- [x] two isolated tasks delegated concurrently both succeed and touch only their own worktrees
+- [x] two in-place tasks delegated concurrently: second refused with lock error
+- [x] third concurrent task refused when maxParallel=2
+- [x] integrate refused for non-accepted, protected branch, dirty tree; succeeds otherwise
+- [x] integrate conflict → main tree clean, task `correcting` with conflict feedback; after resolution, integrate succeeds

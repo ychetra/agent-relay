@@ -4,10 +4,10 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] simulated quota error → spawn-subagent; workspace changes from the failed attempt preserved; task/feedback intact
-- [ ] `record` stores the Sonnet report and evidence/verdict work as for Codex
-- [ ] next task after cooldown expiry routes to Codex
-- [ ] invalid model ids / efforts refused by `config set`
-- [ ] `doctor` reports readiness booleans only and clears auth cooldown when ready
+- [x] simulated quota error → spawn-subagent; workspace changes from the failed attempt preserved; task/feedback intact
+- [x] `record` stores the Sonnet report and evidence/verdict work as for Codex
+- [x] next task after cooldown expiry routes to Codex
+- [x] invalid model ids / efforts refused by `config set`
+- [x] `doctor` reports readiness booleans only and clears auth cooldown when ready

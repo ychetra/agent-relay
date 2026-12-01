@@ -4,8 +4,8 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] simple task never imports Sandcastle (asserted)
-- [ ] missing package / disabled config → clear refusal, no unsandboxed run
-- [ ] real seatbelt run with a test agent writes into the task worktree only
+- [x] simple task never imports Sandcastle (asserted)
+- [x] missing package / disabled config → clear refusal, no unsandboxed run
+- [x] real seatbelt run with a test agent writes into the task worktree only

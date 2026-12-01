@@ -74,8 +74,8 @@ your repository. Individual tasks can also specify their own checks.
   with unverified entries labelled as assumptions. The session-start hook surfaces
   unfinished tasks so you can resume from their saved checkpoints.
 
-Sandcastle is a separate, opt-in OS sandbox backend being finished in parallel.
-It is off by default. For its Claude Code agent, the one-time login is
+Sandcastle is an optional OS sandbox backend (`task create --sandbox`). It is off
+by default and never used for ordinary tasks. For its Claude Code agent, the one-time login is
 `claude setup-token`, with the token kept in a private `.sandcastle/.env`.
 See the [Sandcastle configuration](docs/configuration.md#sandcastle-opt-in).
 
@@ -104,7 +104,7 @@ nonzero exit code. `context --hook` is quiet when there is no relay context.
 | `init` | Create `.relay/` state without overwriting existing files. |
 | `doctor` | Check Git, Node and Codex readiness, and show provider health. |
 | `config get [key]` / `config set <key> <json>` | Read or update settings. |
-| `task create --title <title> --criterion <text>` | Plan a task. Repeat `--criterion` as needed. Optional flags are `--brief-file <path>`, `--kind <kind>`, `--isolate`, and repeatable `--verify <command>`. |
+| `task create --title <title> --criterion=<text>` | Plan a task. Repeat `--criterion=` as needed (use the `=` form; a value starting with `-` is otherwise read as a flag). Optional flags are `--brief-file <path>`, `--kind <kind>`, `--isolate`, `--sandbox`, and repeatable `--verify=<command>`. |
 | `delegate <id> [--executor <executor>]` | Run an attempt or return a Sonnet handoff. The executor override takes `codex` or `sonnet`. |
 | `record <id> --report-file <path>` | Record the pending Sonnet executor's final message. |
 | `evidence <id>` | Collect the diff and verify-command results for the latest finished attempt. |

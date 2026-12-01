@@ -4,10 +4,10 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] accept refused with no evidence, stale evidence, or a failing verify command; refused on empty diff without `--allow-empty`
-- [ ] reject without feedback refused; feedback appears in the next brief
-- [ ] correction attempt after a Codex attempt passes `--resume-last`
-- [ ] attempt limit (`maxAttempts`, default 3) → `blocked: attempts-exhausted`
-- [ ] identical diff hash on consecutive attempts → `blocked: no-progress`
+- [x] accept refused with no evidence, stale evidence, or a failing verify command; refused on empty diff without `--allow-empty`
+- [x] reject without feedback refused; feedback appears in the next brief
+- [x] correction attempt after a Codex attempt passes `--resume-last`
+- [x] attempt limit (`maxAttempts`, default 3) → `blocked: attempts-exhausted`
+- [x] identical diff hash on consecutive attempts → `blocked: no-progress`

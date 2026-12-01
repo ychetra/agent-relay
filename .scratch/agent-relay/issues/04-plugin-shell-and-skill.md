@@ -4,8 +4,8 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `claude plugin validate` (or install into a clean config dir) succeeds
-- [ ] skill text tells the orchestrator never to accept without `relay evidence`, and to read the diff file
-- [ ] sonnet-executor agent works only in the given workspace and ends with `<relay-report>`
+- [x] `claude plugin validate` (or install into a clean config dir) succeeds
+- [x] skill text tells the orchestrator never to accept without `relay evidence`, and to read the diff file
+- [x] sonnet-executor agent works only in the given workspace and ends with `<relay-report>`
