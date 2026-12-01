@@ -7,16 +7,36 @@ const file = process.env.FAKE_CODEX_FILE ?? 'fake-output.txt';
 const log = process.env.FAKE_CODEX_LOG;
 if (log) appendFileSync(log, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }) + '\n');
 
+if (process.argv[2] === 'setup' && process.argv[3] === '--json') {
+  const ready = process.env.FAKE_CODEX_SETUP !== 'not-ready';
+  console.log(JSON.stringify({
+    ready, codex: { available: true }, auth: { loggedIn: ready, detail: 'fixture@example.invalid' },
+  }));
+  process.exit(0);
+}
+
 const errors = new Map([
-  ['quota', "You've hit your usage limit. Upgrade to Pro or try again later."],
   ['rate-limit', '429 Too Many Requests: rate limit exceeded'],
   ['auth', '401 Unauthorized: please run codex login'],
-  ['outage', '503 Service Unavailable'],
+  ['outage', 'HTTP 502 Bad Gateway'],
+  ['missing', 'Codex CLI is not installed'],
   ['crash', 'unexpected tool failure'],
 ]);
 
 const error = errors.get(mode);
-if (error) {
+if (mode === 'quota') {
+  writeFileSync('partial-output.txt', 'Partial Codex changes\n');
+  console.log('429: You have hit your USAGE LIMIT.');
+  process.exitCode = 1;
+} else if (mode === 'prefixed-quota') {
+  console.error("[codex] Codex error: You've hit your usage limit. Try again later.");
+  process.exitCode = 1;
+} else if (mode === 'report-crash') {
+  const report = { summary: 'Documented rate limit handling', filesChanged: [], testsRun: [], notes: '' };
+  console.log(`<relay-report>${JSON.stringify(report)}</relay-report>`);
+  console.error('Codex error: unexpected tool failure');
+  process.exitCode = 1;
+} else if (error) {
   console.error(`Codex error: ${error}`);
   process.exitCode = 1;
 } else if (mode === 'hang') {

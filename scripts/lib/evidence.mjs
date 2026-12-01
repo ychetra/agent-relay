@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { redact, refuseSecrets } from './secrets.mjs';
-import { hasCode, relayPath, writeAtomic } from './store.mjs';
+import { hasCode, now, relayPath, writeAtomic } from './store.mjs';
 
 /**
  * @typedef {{
@@ -119,7 +119,7 @@ export async function collectEvidence(root, task, n, commands, timeoutSeconds) {
   mkdirSync(directory, { recursive: true });
   writeAtomic(diffPath, diff, 0o600);
   return {
-    collectedAt: new Date().toISOString(), changedFiles: changedFiles.map(redact), diffStat: redact(diffStat),
+    collectedAt: now().toISOString(), changedFiles: changedFiles.map(redact), diffStat: redact(diffStat),
     diffHash: createHash('sha256').update(diff).digest('hex'), diffPath, verify,
     allPassed: verify.every(({ exitCode, timedOut }) => exitCode === 0 && !timedOut),
   };

@@ -10,24 +10,34 @@ import { dirname, join } from 'node:path';
 
 /**
  * @typedef {{
- *   n: number, executor: 'codex', backend: 'codex-plugin', startedAt: string, pid: number | null,
- *   workspace?: string
- * }} RunningAttempt
+ *   n: number, startedAt: string, workspace?: string, routing?: import('./router.mjs').Routing
+ * } & (
+ *   { executor: 'codex', backend: 'codex-plugin', pid: number | null }
+ *   | { executor: 'sonnet', backend: 'claude-subagent' }
+ * )} RunningAttempt
  * @typedef {{decision: 'accept', at: string} | {decision: 'reject', feedback: string, at: string}} Verdict
- * @typedef {'attempts-exhausted' | 'no-progress'} BlockedReason
+ * @typedef {'attempts-exhausted' | 'no-progress' | 'no-executor'} BlockedReason
  * @typedef {RunningAttempt & {
- *   endedAt: string, durationMs: number, exitCode: number, outcome: 'completed' | 'executor-error',
+ *   endedAt: string, durationMs: number, exitCode?: number,
+ *   outcome: 'completed' | 'executor-error' | `provider-error:${import('./codex.mjs').ProviderError}`,
  *   report: import('./report.mjs').RelayReport | null, outputTail: string,
  *   evidence?: import('./evidence.mjs').Evidence, verdict?: Verdict
  * }} FinishedAttempt
  * @typedef {{
  *   id: string, title: string, kind: string, criteria: string[], brief?: string,
  *   verify: string[] | null, baseCommit: string, workspace: string,
- *   status: 'planned' | 'correcting' | 'executing' | 'awaiting-evaluation' | 'accepted' | 'blocked',
+ *   status: 'planned' | 'correcting' | 'executing' | 'awaiting-executor' | 'awaiting-evaluation' | 'accepted' | 'blocked',
  *   blockedReason?: BlockedReason, extraAttempts?: number,
  *   attempts: (RunningAttempt | FinishedAttempt)[], pid?: number, createdAt: string, updatedAt: string
  * }} Task
  */
+
+export function now() {
+  const override = process.env.AGENT_RELAY_NOW;
+  const date = override === undefined ? new Date() : new Date(override);
+  if (!Number.isFinite(date.getTime())) throw new Error('AGENT_RELAY_NOW must be a valid ISO timestamp.');
+  return date;
+}
 
 /** @param {...string} args */
 function git(...args) {
@@ -145,9 +155,14 @@ export function createTask(root, fields) {
 /** @template T @param {string} root @param {string} id @param {() => T} transition */
 export async function withTaskLock(root, id, transition) {
   taskPath(root, id);
+  return withStateLock(root, `${id}.transition`, `Task ${id} already has a transition in progress.`, transition);
+}
+
+/** @template T @param {string} root @param {string} name @param {string} busy @param {() => T} transition */
+export async function withStateLock(root, name, busy, transition) {
   mkdirSync(relayPath(root, 'locks'), { recursive: true });
-  const lock = relayPath(root, 'locks', `${id}.transition`);
-  if (!writeNew(lock, '')) throw new Error(`Task ${id} already has a transition in progress.`);
+  const lock = relayPath(root, 'locks', name);
+  if (!writeNew(lock, '')) throw new Error(busy);
   try {
     return await transition();
   } finally {

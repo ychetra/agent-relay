@@ -124,6 +124,7 @@ test('a correction in a different workspace starts a new Codex thread and collec
 test('three rejected attempts exhaust the default limit even when the third executor fails', (t) => {
   const root = repo(t);
   const id = create(root);
+  json(root, ['config', 'set', 'codexFailureThreshold', '3']);
   for (const n of [1, 2, 3]) {
     const result = json(root, ['delegate', id], { FAKE_CODEX_MODE: n === 3 ? 'crash' : 'success' });
     assert.equal(result.action, 'evaluate');

@@ -6,12 +6,13 @@ import { relayPath } from './store.mjs';
 
 const contextPaths = ['AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md', 'docs/adr/', '.relay/brain.md'];
 
-/** @param {string} root @param {import('./store.mjs').Task} task @param {number} n */
-export function writeBrief(root, task, n) {
+/** @param {string} root @param {import('./store.mjs').Task} task @param {import('./store.mjs').RunningAttempt} attempt */
+export function writeBrief(root, task, { n, executor }) {
   const directory = relayPath(root, 'runs', task.id);
   const path = join(directory, `attempt-${n}.prompt.md`);
   const context = contextPaths.filter((pointer) => existsSync(join(root, pointer)));
-  const previous = task.attempts.at(-1);
+  const previous = [...task.attempts].reverse().find((item) =>
+    !('outcome' in item && item.outcome.startsWith('provider-error:')));
   const finished = previous && 'endedAt' in previous ? previous : undefined;
   const rejection = finished?.verdict?.decision === 'reject' ? finished.verdict : undefined;
   const changedFiles = finished?.evidence?.changedFiles;
@@ -20,6 +21,7 @@ export function writeBrief(root, task, n) {
     `# ${task.id} — ${task.title}`,
     '',
     `Workspace: ${task.workspace} (only edit files inside it).`,
+    ...(executor === 'sonnet' ? ['Earlier partial changes may exist in the workspace. Inspect them before editing.'] : []),
     '',
     '## Goal',
     '',

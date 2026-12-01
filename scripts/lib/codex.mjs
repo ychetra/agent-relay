@@ -1,6 +1,6 @@
 // @ts-check
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -41,15 +41,58 @@ export function resolveCompanion() {
   throw new Error('Codex companion not found. Install the codex@openai-codex plugin or set AGENT_RELAY_CODEX_COMPANION.');
 }
 
+/** @typedef {'quota' | 'rate-limit' | 'auth' | 'outage' | 'missing'} ProviderError */
+
+/** @param {string} stdout @param {string} stderr @returns {ProviderError | null} */
+function classifyFailure(stdout, stderr) {
+  const errors = stderr.split(/\r?\n/).filter((line) =>
+    !line.startsWith('[codex] ') || line.startsWith('[codex] Codex error:'));
+  if (!stdout.includes('<relay-report>')) errors.push(stdout);
+  const output = errors.join('\n');
+  if (/\busage limit\b|\bquota\b|\binsufficient_quota\b|exceeded your current|\bplan limit\b/i.test(output)) return 'quota';
+  if (/\brate[- ]limit\b|\b429\b|too many requests/i.test(output)) return 'rate-limit';
+  if (/\b401\b|unauthorized|not logged in|login required|codex login|authentication|invalid api key/i.test(output)) return 'auth';
+  if (/service unavailable|overloaded|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|stream disconnected|network error/i.test(output)
+      || (/\b(?:500|502|503|504)\b/.test(output) && /server[- ]error|bad gateway|gateway timeout/i.test(output))) {
+    return 'outage';
+  }
+  if (/companion not found|Codex CLI is not installed/i.test(output)) return 'missing';
+  return null;
+}
+
+/** @param {string} cwd */
+export function checkCodex(cwd) {
+  const checks = { codexCompanion: false, codexReady: false, codexAuth: false };
+  try {
+    const companion = resolveCompanion();
+    checks.codexCompanion = true;
+    const output = execFileSync(process.execPath, [companion, 'setup', '--json'], {
+      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000, killSignal: 'SIGKILL',
+    });
+    const setup = JSON.parse(output);
+    checks.codexReady = setup?.ready === true && setup?.codex?.available === true;
+    checks.codexAuth = setup?.auth?.loggedIn === true;
+  } catch {
+    // Setup failures and output can contain authentication details.
+  }
+  return checks;
+}
+
 /**
- * @param {string} companion
  * @param {{
  *   workspace: string, prompt: string, model: string | null, effort: string | null, resumeLast: boolean
  * }} options
  * @param {(pid: number) => void} onPid
- * @returns {Promise<{exitCode: number, stdout: string, stderr: string, durationMs: number}>}
+ * @returns {Promise<{exitCode: number, stdout: string, stderr: string, durationMs: number, providerError: ProviderError | null}>}
  */
-export function runCodex(companion, { workspace, prompt, model, effort, resumeLast }, onPid) {
+export async function runCodex({ workspace, prompt, model, effort, resumeLast }, onPid) {
+  let companion;
+  try {
+    companion = resolveCompanion();
+  } catch (error) {
+    return { exitCode: 1, stdout: '', stderr: String(error), durationMs: 0, providerError: 'missing' };
+  }
+
   const args = [companion, 'task', '--write', '--prompt-file', prompt];
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);
@@ -66,7 +109,9 @@ export function runCodex(companion, { workspace, prompt, model, effort, resumeLa
     child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
     child.on('error', (error) => { stderr += error.message; });
     child.on('close', (code) => {
-      finish({ exitCode: code ?? 1, stdout, stderr, durationMs: Math.round(performance.now() - started) });
+      const exitCode = code ?? 1;
+      const providerError = exitCode === 0 ? null : classifyFailure(stdout, stderr);
+      finish({ exitCode, stdout, stderr, providerError, durationMs: Math.round(performance.now() - started) });
     });
     if (child.pid !== undefined) {
       try {

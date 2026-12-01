@@ -2,12 +2,13 @@
 
 import { mkdirSync, readFileSync } from 'node:fs';
 import { writeBrief } from './brief.mjs';
-import { resolveCompanion, runCodex } from './codex.mjs';
+import { runCodex } from './codex.mjs';
 import { defaults, loadConfig } from './config.mjs';
 import { collectEvidence, noProgress } from './evidence.mjs';
 import { parseReport } from './report.mjs';
+import { route, routeAfterProviderError } from './router.mjs';
 import { redact, refuseSecrets } from './secrets.mjs';
-import { baseCommit, createTask, loadTask, relayPath, saveTask, withTaskLock, writeNew } from './store.mjs';
+import { baseCommit, createTask, loadTask, now, relayPath, saveTask, withTaskLock, writeNew } from './store.mjs';
 
 const brain = [
   '# Project brain', '## Requirements', '## Decisions', '## Constraints',
@@ -44,57 +45,123 @@ export function plan(root, options) {
   }
   const brief = options['brief-file'] === undefined ? undefined : readFileSync(options['brief-file'], 'utf8');
   refuseSecrets([root, title, brief ?? '', ...criteria, ...(verify ?? [])]);
-  const now = new Date().toISOString();
+  const at = now().toISOString();
   return createTask(root, {
     title, kind, criteria, brief, verify, baseCommit: baseCommit(root), workspace: root,
-    status: 'planned', attempts: [], createdAt: now, updatedAt: now,
+    status: 'planned', attempts: [], createdAt: at, updatedAt: at,
   });
 }
 
-/** @param {string} root @param {string} id */
-export async function delegate(root, id) {
-  const { model, effort } = loadConfig(root).executors.codex;
-  const { task, companion, attempt, prompt, resumeLast } = await withTaskLock(root, id, () => {
+/**
+ * @param {string} root @param {import('./store.mjs').Task} task
+ * @param {import('./store.mjs').RunningAttempt} attempt
+ */
+function startAttempt(root, task, attempt) {
+  const promptFile = writeBrief(root, task, attempt);
+  task.attempts.push(attempt);
+  task.updatedAt = attempt.startedAt;
+  task.status = attempt.executor === 'codex' ? 'executing' : 'awaiting-executor';
+  saveTask(root, task);
+  return promptFile;
+}
+
+/** @param {import('./store.mjs').Task} task */
+function nextAttempt(task) {
+  return { n: (task.attempts.at(-1)?.n ?? 0) + 1, workspace: task.workspace, startedAt: now().toISOString() };
+}
+
+/**
+ * @param {string} root @param {import('./store.mjs').Task} task @param {typeof defaults} config
+ * @param {import('./router.mjs').Fallback} routing
+ */
+function handoff(root, task, config, routing) {
+  const { executor, reason } = routing;
+  if (executor === null) {
+    task.status = 'blocked';
+    task.blockedReason = 'no-executor';
+    task.updatedAt = now().toISOString();
+    saveTask(root, task);
+    return { action: 'blocked', reason: `no executor available: ${reason}`, task };
+  }
+  const promptFile = startAttempt(root, task, {
+    ...nextAttempt(task), executor, backend: 'claude-subagent', routing: { executor, reason },
+  });
+  return {
+    action: 'spawn-subagent', agent: 'agent-relay:sonnet-executor', model: config.executors.fallback.model,
+    promptFile, workspace: task.workspace, task,
+  };
+}
+
+/** @param {string} root @param {string} id @param {import('./router.mjs').Routing['executor']} [explicitExecutor] */
+export async function delegate(root, id, explicitExecutor) {
+  const config = loadConfig(root);
+  const started = await withTaskLock(root, id, () => {
     const task = loadTask(root, id);
     if (task.status !== 'planned' && task.status !== 'correcting') {
       throw new Error(`Cannot delegate task ${id} from status ${task.status}.`);
     }
-    const companion = resolveCompanion();
+    const { executor, reason } = route(root, task, config, explicitExecutor);
+    if (executor !== 'codex') return handoff(root, task, config, { executor, reason });
     const previous = task.attempts.at(-1);
     // Attempts from ticket 01 ran in place and did not store a workspace.
     const resumeLast = task.status === 'correcting' && previous?.executor === 'codex'
       && (previous.workspace ?? root) === task.workspace;
-    /** @type {import('./store.mjs').RunningAttempt} */
+    /** @type {Extract<import('./store.mjs').RunningAttempt, {executor: 'codex'}>} */
     const attempt = {
-      n: (previous?.n ?? 0) + 1, executor: 'codex', backend: 'codex-plugin',
-      workspace: task.workspace, startedAt: new Date().toISOString(), pid: null,
+      ...nextAttempt(task), executor, backend: 'codex-plugin', pid: null, routing: { executor, reason },
     };
-    const prompt = writeBrief(root, task, attempt.n);
-    task.status = 'executing';
     task.pid = process.pid;
-    task.updatedAt = attempt.startedAt;
-    task.attempts.push(attempt);
-    saveTask(root, task);
-    return { task, companion, attempt, prompt, resumeLast };
+    const prompt = startAttempt(root, task, attempt);
+    return { task, attempt, prompt, resumeLast };
   });
+  if ('action' in started) return started;
 
-  const { exitCode, stdout, stderr, durationMs } = await runCodex(companion, {
-    workspace: task.workspace, prompt, model, effort, resumeLast,
+  const { task, attempt, prompt, resumeLast } = started;
+  const { exitCode, stdout, stderr, durationMs, providerError } = await runCodex({
+    workspace: task.workspace, prompt, ...config.executors.codex, resumeLast,
   }, (pid) => {
     attempt.pid = pid;
     saveTask(root, task);
   });
 
-  const endedAt = new Date().toISOString();
+  const endedAt = now().toISOString();
   task.attempts[task.attempts.length - 1] = {
-    ...attempt, endedAt, durationMs, exitCode, outcome: exitCode === 0 ? 'completed' : 'executor-error',
+    ...attempt, endedAt, durationMs, exitCode,
+    outcome: providerError ? `provider-error:${providerError}` : exitCode === 0 ? 'completed' : 'executor-error',
     report: parseReport(stdout), outputTail: redact(stdout + stderr).slice(-4000),
   };
+  delete task.pid;
+  if (providerError) return handoff(root, task, config, routeAfterProviderError(root, providerError, config, endedAt));
+  return awaitEvaluation(root, task, endedAt);
+}
+
+/** @param {string} root @param {import('./store.mjs').Task} task @param {string} endedAt */
+function awaitEvaluation(root, task, endedAt) {
   task.status = 'awaiting-evaluation';
   task.updatedAt = endedAt;
-  delete task.pid;
   saveTask(root, task);
   return { action: 'evaluate', task };
+}
+
+/** @param {string} root @param {string} id @param {string} reportFile */
+export function record(root, id, reportFile) {
+  return withTaskLock(root, id, () => {
+    const task = loadTask(root, id);
+    if (task.status !== 'awaiting-executor') {
+      throw new Error(`record refused: task ${id} is ${task.status}, expected awaiting-executor.`);
+    }
+    const attempt = task.attempts.at(-1);
+    if (attempt?.executor !== 'sonnet' || 'endedAt' in attempt) {
+      throw new Error('record refused: no pending Sonnet attempt.');
+    }
+    const output = readFileSync(reportFile, 'utf8');
+    const endedAt = now().toISOString();
+    task.attempts[task.attempts.length - 1] = {
+      ...attempt, endedAt, durationMs: Math.max(0, Date.parse(endedAt) - Date.parse(attempt.startedAt)),
+      outcome: 'completed', report: parseReport(output), outputTail: redact(output).slice(-4000),
+    };
+    return awaitEvaluation(root, task, endedAt);
+  });
 }
 
 /** @param {import('./store.mjs').Task} task @param {string} command */
@@ -149,7 +216,7 @@ export function verdict(root, id, decision, options) {
   return withTaskLock(root, id, () => {
     const task = loadTask(root, id);
     const attempt = evaluationAttempt(task, decision);
-    const at = new Date().toISOString();
+    const at = now().toISOString();
     task.updatedAt = at;
     if (decision === 'accept') {
       requirePassingEvidence(attempt, options['allow-empty']);

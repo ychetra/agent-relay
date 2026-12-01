@@ -2,9 +2,11 @@
 // @ts-check
 
 import { parseArgs } from 'node:util';
+import { getConfig, setConfig } from './lib/config.mjs';
+import { doctor } from './lib/router.mjs';
 import { redact } from './lib/secrets.mjs';
 import { listTasks, loadTask, repoRoot } from './lib/store.mjs';
-import { delegate, evidence, init, plan, verdict } from './lib/tasks.mjs';
+import { delegate, evidence, init, plan, record, verdict } from './lib/tasks.mjs';
 
 /** @param {unknown} value */
 function printJson(value) {
@@ -17,6 +19,21 @@ async function main([command, ...args]) {
     case 'init':
       parseArgs({ args });
       printJson(init(repoRoot()));
+      break;
+    case 'config': {
+      const [operation, key, value, ...rest] = args;
+      if (operation === 'get' && value === undefined) {
+        printJson(getConfig(repoRoot(), key));
+      } else if (operation === 'set' && key && value !== undefined && rest.length === 0) {
+        printJson(await setConfig(repoRoot(), key, value));
+      } else {
+        throw new Error('Usage: relay config get [key] | set <key> <json>');
+      }
+      break;
+    }
+    case 'doctor':
+      parseArgs({ args });
+      printJson(doctor());
       break;
     case 'task': {
       const [subcommand, ...taskArgs] = args;
@@ -35,9 +52,22 @@ async function main([command, ...args]) {
       break;
     }
     case 'delegate': {
-      const { positionals: [id, ...rest] } = parseArgs({ args, allowPositionals: true });
-      if (!id || rest.length) throw new Error('Usage: relay delegate <id>');
-      printJson(await delegate(repoRoot(), id));
+      const { values: { executor }, positionals: [id, ...rest] } = parseArgs({
+        args, allowPositionals: true, options: { executor: { type: 'string' } },
+      });
+      if (!id || rest.length || (executor !== undefined && executor !== 'codex' && executor !== 'sonnet')) {
+        throw new Error('Usage: relay delegate <id> [--executor codex|sonnet]');
+      }
+      printJson(await delegate(repoRoot(), id, executor));
+      break;
+    }
+    case 'record': {
+      const { values, positionals: [id, ...rest] } = parseArgs({
+        args, allowPositionals: true, options: { 'report-file': { type: 'string' } },
+      });
+      const reportFile = values['report-file'];
+      if (!id || rest.length || !reportFile) throw new Error('Usage: relay record <id> --report-file <f>');
+      printJson(await record(repoRoot(), id, reportFile));
       break;
     }
     case 'evidence': {
@@ -87,7 +117,7 @@ async function main([command, ...args]) {
       break;
     }
     default:
-      throw new Error('Usage: relay <init|task create|delegate|evidence|verdict|status>');
+      throw new Error('Usage: relay <init|config|doctor|task create|delegate|record|evidence|verdict|status>');
   }
 }
 

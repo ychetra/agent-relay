@@ -200,31 +200,33 @@ test('finds the installed Codex plugin using CLAUDE_CONFIG_DIR and preserves Cod
   assert.match(read(prompt), /## Goal\n\nGoal from title\n/);
 });
 
-test('missing companion paths return actionable JSON errors and leave the task planned', (t) => {
+test('missing companion paths record actionable provider errors and hand off to Sonnet', (t) => {
   const root = repo(t);
   json(root, ['init']);
-  const task = create(root);
   for (const env of [
     { AGENT_RELAY_CODEX_COMPANION: join(root, 'missing.mjs') },
     { AGENT_RELAY_CODEX_COMPANION: undefined, CLAUDE_CONFIG_DIR: join(root, 'missing-config') },
   ]) {
-    assert.match(json(root, ['delegate', task.id], env, 1).error, /Codex companion not found.*AGENT_RELAY_CODEX_COMPANION/i);
-    assert.deepEqual(json(root, ['status', task.id, '--json']), task);
+    const task = create(root);
+    const attempt = json(root, ['delegate', task.id, '--executor', 'codex'], env);
+    assert.equal(attempt.action, 'spawn-subagent');
+    assert.equal(attempt.task.attempts[0].outcome, 'provider-error:missing');
+    assert.match(attempt.task.attempts[0].outputTail, /Codex companion not found.*AGENT_RELAY_CODEX_COMPANION/i);
+    assert.deepEqual(json(root, ['status', task.id, '--json']), attempt.task);
   }
-  assert.equal(existsSync(join(root, '.relay', 'runs')), false);
 });
 
 test('records executor errors and missing reports while still handing off for evaluation', (t) => {
   const root = repo(t);
   json(root, ['init']);
   const task = create(root);
-  const { action, task: attempted } = json(root, ['delegate', task.id], { FAKE_CODEX_MODE: 'quota' });
+  const { action, task: attempted } = json(root, ['delegate', task.id], { FAKE_CODEX_MODE: 'crash' });
   assert.equal(action, 'evaluate');
   assert.equal(attempted.status, 'awaiting-evaluation');
   assert.equal(attempted.attempts[0].exitCode, 1);
   assert.equal(attempted.attempts[0].outcome, 'executor-error');
   assert.equal(attempted.attempts[0].report, null);
-  assert.match(attempted.attempts[0].outputTail, /hit your usage limit/);
+  assert.match(attempted.attempts[0].outputTail, /unexpected tool failure/);
   assert.match(json(root, ['delegate', task.id], undefined, 1).error, /awaiting-evaluation/);
   assert.deepEqual(json(root, ['status', task.id, '--json']), attempted);
 });
