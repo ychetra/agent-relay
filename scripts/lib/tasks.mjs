@@ -1,20 +1,27 @@
 // @ts-check
 
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { briefPath, writeBrief } from './brief.mjs';
 import { emptyBrain } from './brain.mjs';
 import { cancelCodex, runCodex } from './codex.mjs';
 import { defaults, loadConfig } from './config.mjs';
 import { collectEvidence, noProgress } from './evidence.mjs';
+import {
+  addWorktree, checkpoint, currentBranch, head, integrateBranch, isDirty, merge, mergeInProgress,
+  removeWorktree, requireWorktreeBranch, resetWorktree, workspaceDiff,
+} from './git.mjs';
 import { parseReport } from './report.mjs';
 import { route, routeAfterProviderError } from './router.mjs';
-import { redact, refuseSecrets } from './secrets.mjs';
+import { containsCredentials, redact, refuseSecrets } from './secrets.mjs';
 import {
-  baseCommit, createTask, hasCode, loadTask, now, processIsAlive, readTask, recoverTask, relayPath, saveTask, stopAttempt,
-  withTaskLock, writeNew,
+  acquireWorkspace, createTask, hasCode, loadTask, now, processIsAlive, readTask, recoverTask,
+  relayPath, releaseWorkspace, requireFreeWorkspace, saveTask, stopAttempt, withTaskLock, withWorkspaceGate, writeNew,
 } from './store.mjs';
 
 /** @typedef {Extract<import('./store.mjs').RunningAttempt, {executor: 'sonnet'}>} SonnetAttempt */
+/** @typedef {import('./store.mjs').Task} Task */
+/** @typedef {import('./store.mjs').FinishedAttempt} FinishedAttempt */
 
 /** @param {string} root */
 export function init(root) {
@@ -32,7 +39,7 @@ export function init(root) {
 
 /**
  * @param {string} root
- * @param {{title?: string, criterion?: string[], 'brief-file'?: string, kind?: string, verify?: string[]}} options
+ * @param {{title?: string, criterion?: string[], 'brief-file'?: string, kind?: string, verify?: string[], isolate?: boolean}} options
  */
 export function plan(root, options) {
   loadConfig(root);
@@ -47,9 +54,22 @@ export function plan(root, options) {
   const brief = options['brief-file'] === undefined ? undefined : readFileSync(options['brief-file'], 'utf8');
   refuseSecrets([root, title, brief ?? '', ...criteria, ...(verify ?? [])]);
   const at = now().toISOString();
-  return createTask(root, {
-    title, kind, criteria, brief, verify, baseCommit: baseCommit(root), workspace: root,
-    status: 'planned', attempts: [], createdAt: at, updatedAt: at,
+  const baseCommit = head(root);
+  const autoIsolate = !options.isolate && isDirty(root, true);
+  return createTask(root, (id) => {
+    /** @type {Omit<Task, 'id'>} */
+    const fields = {
+      title, kind, criteria, brief, verify, baseCommit, workspace: root,
+      status: 'planned', attempts: [], createdAt: at, updatedAt: at,
+    };
+    if (options.isolate || autoIsolate) {
+      fields.workspace = relayPath(root, 'worktrees', id);
+      fields.branch = `relay/${id}`;
+      fields.isolated = true;
+      if (autoIsolate) fields.isolationReason = 'dirty-main-tree';
+      addWorktree(root, fields.workspace, fields.branch, baseCommit);
+    }
+    return fields;
   });
 }
 
@@ -100,6 +120,7 @@ function handoff(root, task, config, routing) {
     task.blockedReason = 'no-executor';
     task.updatedAt = now().toISOString();
     saveTask(root, task);
+    releaseWorkspace(root, task);
     return { action: 'blocked', reason: `no executor available: ${reason}`, task };
   }
   /** @type {SonnetAttempt} */
@@ -113,37 +134,44 @@ function handoff(root, task, config, routing) {
 
 /** @param {string} root @param {string} id @param {import('./router.mjs').Routing['executor']} [explicitExecutor] */
 export async function delegate(root, id, explicitExecutor) {
-  const config = loadConfig(root);
-  const started = await withTaskLock(root, id, () => {
+  const started = await withTaskLock(root, id, () => withWorkspaceGate(root, () => {
+    const config = loadConfig(root);
     const task = recoverTask(root, loadTask(root, id));
     if (task.status !== 'planned' && task.status !== 'correcting') {
       throw new Error(`Cannot delegate task ${id} from status ${task.status}.`);
     }
     const { executor, reason } = route(root, task, config, explicitExecutor);
-    if (executor !== 'codex') return handoff(root, task, config, { executor, reason });
-    const previous = task.attempts.at(-1);
-    // Attempts from ticket 01 ran in place and did not store a workspace.
-    const resumeLast = task.status === 'correcting' && previous?.executor === 'codex'
-      && (previous.workspace ?? root) === task.workspace;
-    /** @type {Extract<import('./store.mjs').RunningAttempt, {executor: 'codex'}>} */
-    const attempt = {
-      ...nextAttempt(task), executor, backend: 'codex-plugin', pid: null, routing: { executor, reason },
-    };
-    task.pid = process.pid;
-    const prompt = startAttempt(root, task, attempt);
-    const completion = runCodex({
-      workspace: task.workspace, prompt, ...config.executors.codex, resumeLast,
-    }, (pid) => {
-      attempt.pid = pid;
-      saveTask(root, task);
-    });
-    return { attempt, completion };
-  });
+    if (task.isolated) requireTaskWorktree(root, task);
+    acquireWorkspace(root, task, config.maxParallel);
+    try {
+      if (executor !== 'codex') return handoff(root, task, config, { executor, reason });
+      const previous = task.attempts.at(-1);
+      // Attempts from ticket 01 ran in place and did not store a workspace.
+      const resumeLast = task.status === 'correcting' && previous?.executor === 'codex'
+        && (previous.workspace ?? root) === task.workspace;
+      /** @type {Extract<import('./store.mjs').RunningAttempt, {executor: 'codex'}>} */
+      const attempt = {
+        ...nextAttempt(task), executor, backend: 'codex-plugin', pid: null, routing: { executor, reason },
+      };
+      task.pid = process.pid;
+      const prompt = startAttempt(root, task, attempt);
+      const completion = runCodex({
+        workspace: task.workspace, prompt, ...config.executors.codex, resumeLast,
+      }, (pid) => {
+        attempt.pid = pid;
+        saveTask(root, task);
+      });
+      return { attempt, completion, config };
+    } catch (error) {
+      releaseWorkspace(root, task);
+      throw error;
+    }
+  }));
   if ('action' in started) return started;
 
-  const { attempt, completion } = started;
+  const { attempt, completion, config } = started;
   const { exitCode, stdout, stderr, durationMs, providerError } = await completion;
-  return withTaskLock(root, id, () => {
+  return withTaskLock(root, id, () => withWorkspaceGate(root, () => {
     const task = loadTask(root, id);
     if (task.status === 'cancelled') return { action: 'cancelled', task };
     if (task.status !== 'executing' || task.pid !== process.pid || task.attempts.at(-1)?.n !== attempt.n) {
@@ -158,7 +186,7 @@ export async function delegate(root, id, explicitExecutor) {
     delete task.pid;
     if (providerError) return handoff(root, task, config, routeAfterProviderError(root, providerError, config, endedAt));
     return awaitEvaluation(root, task, endedAt);
-  });
+  }));
 }
 
 /** @param {number} target */
@@ -172,9 +200,9 @@ function terminate(target) {
 
 /** @param {string} root @param {string} id */
 export function cancel(root, id) {
-  return withTaskLock(root, id, () => {
+  return withTaskLock(root, id, () => withWorkspaceGate(root, () => {
     const task = loadTask(root, id);
-    if (task.status === 'accepted' || task.status === 'cancelled') {
+    if (['accepted', 'cancelled', 'integrated'].includes(task.status)) {
       throw new Error(`Cannot cancel task ${id} from status ${task.status}.`);
     }
     const executing = task.status === 'executing';
@@ -186,12 +214,13 @@ export function cancel(root, id) {
     }
     stopAttempt(task, 'cancelled');
     saveTask(root, task);
+    releaseWorkspace(root, task);
     if (executing) {
       if (pid && Number.isInteger(pid) && pid > 0 && pid !== process.pid && processIsAlive(pid)) terminate(pid);
       cancelCodex(task.workspace);
     }
     return { action: 'cancelled', task };
-  });
+  }));
 }
 
 /** @param {string} root @param {import('./store.mjs').Task} task */
@@ -247,6 +276,7 @@ function awaitEvaluation(root, task, endedAt) {
   task.status = 'awaiting-evaluation';
   task.updatedAt = endedAt;
   saveTask(root, task);
+  releaseWorkspace(root, task);
   return { action: 'evaluate', task };
 }
 
@@ -264,7 +294,7 @@ export function record(root, id, reportFile) {
       ...attempt, endedAt, durationMs: Math.max(0, Date.parse(endedAt) - Date.parse(attempt.startedAt)),
       outcome: 'completed', report: parseReport(output), outputTail: redact(output).slice(-4000),
     };
-    return awaitEvaluation(root, task, endedAt);
+    return withWorkspaceGate(root, () => awaitEvaluation(root, task, endedAt));
   });
 }
 
@@ -284,8 +314,9 @@ export function evidence(root, id) {
     const task = loadTask(root, id);
     const attempt = evaluationAttempt(task, 'evidence');
     const config = loadConfig(root);
+    const snapshot = await workspaceDiff(task.workspace, task.baseCommit, task);
     attempt.evidence = await collectEvidence(
-      root, task, attempt.n, task.verify ?? config.verify, config.verifyTimeoutSeconds,
+      root, task, attempt.n, snapshot, task.verify ?? config.verify, config.verifyTimeoutSeconds,
     );
     const { collectedAt, changedFiles, diffStat, diffPath, verify, allPassed, secretsDetected } = attempt.evidence;
     task.updatedAt = collectedAt;
@@ -321,7 +352,7 @@ function requirePassingEvidence(attempt, allowEmpty) {
  * @param {{'allow-empty'?: boolean, feedback?: string, 'feedback-file'?: string}} options
  */
 export function verdict(root, id, decision, options) {
-  return withTaskLock(root, id, () => {
+  return withTaskLock(root, id, async () => {
     const task = loadTask(root, id);
     const attempt = evaluationAttempt(task, decision);
     const at = now().toISOString();
@@ -329,6 +360,7 @@ export function verdict(root, id, decision, options) {
     if (decision === 'accept') {
       requirePassingEvidence(attempt, options['allow-empty']);
       attempt.verdict = { decision, at };
+      await checkpointAttempt(root, task, attempt, decision);
       task.status = 'accepted';
       saveTask(root, task);
       return { action: 'done', task };
@@ -342,6 +374,7 @@ export function verdict(root, id, decision, options) {
     if (!feedback?.trim()) throw new Error('reject refused: provide non-empty feedback with --feedback or --feedback-file.');
     refuseSecrets([feedback]);
     attempt.verdict = { decision, feedback: redact(feedback), at };
+    await checkpointAttempt(root, task, attempt, decision);
 
     const counted = task.attempts.filter((item) =>
       'outcome' in item && (item.outcome === 'completed' || item.outcome === 'executor-error')).length;
@@ -352,4 +385,101 @@ export function verdict(root, id, decision, options) {
     saveTask(root, task);
     return reason ? { action: 'blocked', task, reason } : { action: 'delegate', task };
   });
+}
+
+/** @param {string} root @param {Task} task */
+function requireTaskWorktree(root, task) {
+  const branch = `relay/${task.id}`;
+  if (task.branch !== branch || task.workspace !== relayPath(root, 'worktrees', task.id)) {
+    throw new Error(`Expected task ${task.id} to have an isolated worktree on ${branch}.`);
+  }
+  requireWorktreeBranch(task.workspace, branch);
+}
+
+/** @param {string} root @param {Task} task @param {FinishedAttempt} attempt @param {'accept' | 'reject'} decision */
+async function checkpointAttempt(root, task, attempt, decision) {
+  if (!task.isolated) return;
+  requireTaskWorktree(root, task);
+  const { workspace, baseCommit } = task;
+  if (!isDirty(workspace) && !mergeInProgress(workspace)) return;
+
+  const { diff } = await workspaceDiff(workspace, head(workspace), { excludeRelay: false });
+  if (containsCredentials(diff.toString())) {
+    if (decision === 'reject') return;
+    throw new Error('Checkpoint refused: the worktree diff contains a possible credential.');
+  }
+  const hash = attempt.evidence?.diffHash ?? createHash('sha256')
+    .update((await workspaceDiff(workspace, baseCommit, task)).diff).digest('hex');
+  const message = `relay(${task.id}): attempt ${attempt.n} ${decision} [${attempt.executor}] diff:${hash.slice(0, 12)}`;
+  const sha = checkpoint(workspace, message);
+  if (sha) attempt.checkpoint = sha;
+}
+
+/** @param {string} root @param {string} id @param {string} [to] */
+export function rollback(root, id, to) {
+  return withTaskLock(root, id, () => {
+    const task = recoverTask(root, loadTask(root, id));
+    if (!task.isolated) throw new Error('rollback only applies to isolated tasks.');
+    if (['executing', 'awaiting-executor', 'integrated'].includes(task.status)) {
+      throw new Error(`rollback refused: task ${id} is ${task.status}.`);
+    }
+    if (to !== undefined && (!/^\d+$/.test(to) || !Number.isSafeInteger(Number(to)))) {
+      throw new Error('rollback refused: --to must be a non-negative attempt number.');
+    }
+    const n = to === undefined ? undefined : Number(to);
+    const attempt = task.attempts.slice().reverse().find((item) =>
+      'endedAt' in item && item.checkpoint && (n === undefined || n === item.n));
+    const target = n === 0 ? task.baseCommit : attempt && 'endedAt' in attempt ? attempt.checkpoint : undefined;
+    if (!target) throw new Error('rollback refused: no matching checkpoint. Use --to 0 to restore the base commit.');
+    requireTaskWorktree(root, task);
+    resetWorktree(task.workspace, target);
+    task.status = n === 0 ? 'planned' : 'correcting';
+    delete task.blockedReason;
+    task.updatedAt = now().toISOString();
+    saveTask(root, task);
+    return { action: 'delegate', task };
+  });
+}
+
+/** @param {string} root @param {string} id @param {boolean} [allowProtected] */
+export function integrate(root, id, allowProtected) {
+  return withTaskLock(root, id, () => withWorkspaceGate(root, async () => {
+    const task = loadTask(root, id);
+    if (task.status !== 'accepted' || !task.isolated) {
+      throw new Error('integrate only applies to accepted isolated tasks.');
+    }
+    requireFreeWorkspace(root, root);
+    const branch = currentBranch(root);
+    if (!branch) throw new Error('integrate refused: the main worktree has a detached HEAD.');
+    if (!allowProtected && loadConfig(root).protectedBranches.includes(branch)) {
+      throw new Error(`integrate refused: branch ${branch} is protected. Pass --allow-protected to integrate.`);
+    }
+    if (isDirty(root, true) || mergeInProgress(root)) throw new Error('integrate refused: the main worktree is dirty.');
+    const attempt = task.attempts.at(-1);
+    if (!attempt || !('endedAt' in attempt) || attempt.verdict?.decision !== 'accept') {
+      throw new Error('integrate refused: the task has no accepted attempt.');
+    }
+    await checkpointAttempt(root, task, attempt, 'accept');
+    saveTask(root, task);
+
+    const conflicts = integrateBranch(root, `relay/${id}`, `relay: integrate ${id} ${task.title}`);
+    if (conflicts.length) {
+      const reverseConflicts = merge(task.workspace, branch);
+      const files = (reverseConflicts.length ? reverseConflicts : conflicts).map(redact);
+      const at = now().toISOString();
+      attempt.verdict = { decision: 'reject', at, feedback: redact(`Resolve merge conflicts with ${branch} in: ${files.join(', ')}`) };
+      task.status = 'correcting';
+      task.updatedAt = at;
+      saveTask(root, task);
+      return { action: 'delegate', reason: 'merge-conflict', files };
+    }
+
+    const mergeCommit = head(root);
+    removeWorktree(root, task.workspace);
+    task.status = 'integrated';
+    task.mergeCommit = mergeCommit;
+    task.updatedAt = now().toISOString();
+    saveTask(root, task);
+    return { action: 'done', mergeCommit };
+  }));
 }

@@ -7,7 +7,7 @@ import { getConfig, setConfig } from './lib/config.mjs';
 import { doctor } from './lib/router.mjs';
 import { redact } from './lib/secrets.mjs';
 import { listTasks, readTask, repoRoot } from './lib/store.mjs';
-import { cancel, delegate, evidence, init, plan, record, resume, verdict } from './lib/tasks.mjs';
+import { cancel, delegate, evidence, init, integrate, plan, record, resume, rollback, verdict } from './lib/tasks.mjs';
 
 /** @param {unknown} value */
 function printJson(value) {
@@ -47,6 +47,7 @@ async function main([command, ...args]) {
           'brief-file': { type: 'string' },
           kind: { type: 'string' },
           verify: { type: 'string', multiple: true },
+          isolate: { type: 'boolean' },
         },
       });
       printJson(plan(repoRoot(), values));
@@ -112,7 +113,8 @@ async function main([command, ...args]) {
       } else {
         for (const item of tasks) {
           const title = item.title.replace(/[\r\n]+/g, ' ');
-          console.log(`${item.id} ${item.status} ${item.attempts.length} ${title}`);
+          const worktree = item.isolated ? ` (${item.branch}, ${item.workspace})` : '';
+          console.log(`${item.id} ${item.status} ${item.attempts.length} ${title}${worktree}`);
         }
       }
       break;
@@ -154,8 +156,24 @@ async function main([command, ...args]) {
       printJson(await cancel(repoRoot(), id));
       break;
     }
+    case 'rollback': {
+      const { values: { to }, positionals: [id, ...rest] } = parseArgs({
+        args, allowPositionals: true, options: { to: { type: 'string' } },
+      });
+      if (!id || rest.length) throw new Error('Usage: relay rollback <id> [--to <n>]');
+      printJson(await rollback(repoRoot(), id, to));
+      break;
+    }
+    case 'integrate': {
+      const { values, positionals: [id, ...rest] } = parseArgs({
+        args, allowPositionals: true, options: { 'allow-protected': { type: 'boolean' } },
+      });
+      if (!id || rest.length) throw new Error('Usage: relay integrate <id> [--allow-protected]');
+      printJson(await integrate(repoRoot(), id, values['allow-protected']));
+      break;
+    }
     default:
-      throw new Error('Usage: relay <init|config|doctor|task create|delegate|record|evidence|verdict|status|learn|context|resume|cancel>');
+      throw new Error('Usage: relay <init|config|doctor|task create|delegate|record|evidence|verdict|status|learn|context|resume|cancel|rollback|integrate>');
   }
 }
 

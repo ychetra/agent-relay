@@ -46,6 +46,8 @@ test('initializes a repo, plans a task, and delegates it to Codex for evaluation
   writeFileSync(join(root, 'GLOSSARY.md'), contextText);
   mkdirSync(join(root, 'docs', 'adr'), { recursive: true });
   writeFileSync(join(root, 'goal.md'), 'Add the requested output.\n');
+  git(root, 'add', 'AGENTS.md', 'GLOSSARY.md', 'goal.md');
+  git(root, 'commit', '--quiet', '-m', 'Add task planning documents');
   const task = json(root, [
     'task', 'create', '--title', 'Generate output', '--criterion', 'Writes a file',
     '--criterion', 'Reports changes', '--kind', 'small', '--brief-file', 'goal.md',
@@ -144,7 +146,7 @@ test('refuses to initialize outside git, and refuses invalid task plans', (t) =>
 
 test('a linked worktree uses the main task store, base commit, and workspace', (t) => {
   const root = repo(t);
-  const linked = join(root, 'linked');
+  const linked = join(root, '.relay', 'worktrees', 'linked');
   git(root, 'worktree', 'add', '--quiet', '--detach', linked);
   git(linked, 'commit', '--quiet', '--allow-empty', '-m', 'Worktree commit');
   assert.equal(json(linked, ['init']).root, root);
@@ -177,8 +179,8 @@ test('concurrent planners get distinct sequential task ids', async (t) => {
 
 test('finds the installed Codex plugin using CLAUDE_CONFIG_DIR and preserves Codex defaults', (t) => {
   const root = repo(t);
-  const config = join(root, 'claude');
-  const installPath = join(root, 'plugin');
+  const config = join(root, '.relay', 'claude');
+  const installPath = join(root, '.relay', 'plugin');
   mkdirSync(join(config, 'plugins'), { recursive: true });
   mkdirSync(join(installPath, 'scripts'), { recursive: true });
   copyFileSync(fakeCompanion, join(installPath, 'scripts', 'codex-companion.mjs'));
@@ -213,6 +215,7 @@ test('missing companion paths record actionable provider errors and hand off to 
     assert.equal(attempt.task.attempts[0].outcome, 'provider-error:missing');
     assert.match(attempt.task.attempts[0].outputTail, /Codex companion not found.*AGENT_RELAY_CODEX_COMPANION/i);
     assert.deepEqual(json(root, ['status', task.id, '--json']), attempt.task);
+    json(root, ['cancel', task.id]);
   }
 });
 

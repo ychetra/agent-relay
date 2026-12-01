@@ -131,9 +131,11 @@ for (const [kind, until] of [
     const { task } = json(root, ['delegate', id], { ...clock, FAKE_CODEX_MODE: kind });
     assert.equal(task.attempts[0].outcome, `provider-error:${kind}`);
     assert.deepEqual(health(root).codex, { reason: kind, since: at, unavailableUntil: until });
+    record(root, id);
     const another = create(root);
     const cooling = json(root, ['delegate', another], { AGENT_RELAY_NOW: until });
     assert.equal(cooling.task.attempts[0].routing.reason, `codex-cooldown:${kind}`);
+    record(root, another, 'Implemented the task.', { AGENT_RELAY_NOW: until });
     const after = new Date(Date.parse(until) + 1).toISOString();
     const recovered = json(root, ['delegate', create(root)], { AGENT_RELAY_NOW: after });
     assert.deepEqual(recovered.task.attempts[0].routing, { executor: 'codex', reason: 'primary' });
@@ -158,7 +160,7 @@ test('fallback disabled blocks when Codex is unavailable, with explicit routing 
   const sonnet = json(root, ['delegate', sonnetId, '--executor', 'sonnet'], clock);
   assert.equal(sonnet.action, 'spawn-subagent');
   assert.deepEqual(sonnet.task.attempts[0].routing, { executor: 'sonnet', reason: 'explicit' });
-  writeFileSync(join(root, 'sonnet-output.txt'), 'Sonnet implementation\n');
+  writeFileSync(join(sonnet.workspace, 'sonnet-output.txt'), 'Sonnet implementation\n');
   const result = record(root, sonnetId);
   assert.equal(result.task.attempts[0].report, null);
   assert.ok(json(root, ['evidence', sonnetId], clock).changedFiles.includes('sonnet-output.txt'));
@@ -239,10 +241,13 @@ test('doctor reports readiness booleans and clears only auth or missing cooldown
     health: cleared,
   });
   assert.deepEqual(health(root), cleared);
+  record(root, id);
   for (const kind of ['missing', 'quota']) {
-    json(root, ['delegate', create(root)], { ...clock, FAKE_CODEX_MODE: kind });
+    const taskId = create(root);
+    json(root, ['delegate', taskId], { ...clock, FAKE_CODEX_MODE: kind });
     const after = json(root, ['doctor'], clock).health;
     assert.equal(after.codex.reason, kind === 'missing' ? null : kind);
     assert.deepEqual(health(root), after);
+    record(root, taskId);
   }
 });

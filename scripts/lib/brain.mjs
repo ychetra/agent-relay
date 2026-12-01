@@ -82,9 +82,10 @@ function projectDocs(root) {
 /** @param {string} root */
 async function unfinishedTasks(root) {
   return (await listTasks(root))
-    .filter(({ status }) => status !== 'accepted' && status !== 'cancelled')
-    .map(({ id, status, title, blockedReason, attempts }) => ({
+    .filter(({ status }) => status !== 'accepted' && status !== 'cancelled' && status !== 'integrated')
+    .map(({ id, status, title, blockedReason, attempts, isolated, branch, workspace }) => ({
       id, status, title, blockedReason: blockedReason ?? null, attemptCount: attempts.length,
+      ...(isolated ? { branch, workspace } : {}),
     }));
 }
 
@@ -102,8 +103,8 @@ export function formatContext({ brain, docs, unfinishedTasks }) {
     '## Project docs',
     docs.map((path) => `- \`${path}\``).join('\n') || '_None._',
     '## Unfinished tasks',
-    unfinishedTasks.map(({ id, status, title, blockedReason, attemptCount }) =>
-      `- ${id} (${status}, ${attemptCount} attempt${attemptCount === 1 ? '' : 's'}${blockedReason ? `, ${blockedReason}` : ''}) ${singleLine(title)}`
+    unfinishedTasks.map(({ id, status, title, blockedReason, attemptCount, branch, workspace }) =>
+      `- ${id} (${status}, ${attemptCount} attempt${attemptCount === 1 ? '' : 's'}${blockedReason ? `, ${blockedReason}` : ''}) ${singleLine(title)}${branch ? ` (${branch}, ${workspace})` : ''}`
     ).join('\n') || '_None._',
   ];
   return lines.filter(Boolean).join('\n\n');
@@ -117,8 +118,8 @@ export async function hookContext(root) {
   const lines = [`AgentRelay: ${tasks.length} unfinished task${tasks.length === 1 ? '' : 's'}`];
   const available = 40 - lines.length - Number(hasEntries);
   const shown = tasks.length > available ? available - 1 : tasks.length;
-  for (const { id, status } of tasks.slice(0, shown)) {
-    lines.push(`- ${id} (${status}) /agent-relay:resume ${id}`);
+  for (const { id, status, branch, workspace } of tasks.slice(0, shown)) {
+    lines.push(`- ${id} (${status}) /agent-relay:resume ${id}${branch ? ` (${branch}, ${workspace})` : ''}`);
   }
   if (shown < tasks.length) lines.push(`- ${tasks.length - shown} more. Run /agent-relay:status to see all tasks.`);
   if (hasEntries) lines.push('Project brain: .relay/brain.md');

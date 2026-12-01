@@ -72,6 +72,7 @@ test('context returns the brain, document paths, and unfinished tasks', (t) => {
   assert.deepEqual(result.docs, ['AGENTS.md', 'GLOSSARY.md', 'docs/adr/001.md', 'docs/adr/002.md']);
   assert.deepEqual(result.unfinishedTasks, [{
     id: pending.id, status: 'planned', title: pending.title, blockedReason: null, attemptCount: 0,
+    branch: pending.branch, workspace: pending.workspace,
   }]);
   const plain = run(root, ['context']);
   assert.equal(plain.status, 0);

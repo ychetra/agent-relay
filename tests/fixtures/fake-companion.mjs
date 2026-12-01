@@ -1,6 +1,7 @@
 // @ts-check
 
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const mode = process.env.FAKE_CODEX_MODE ?? 'success';
 const file = process.env.FAKE_CODEX_FILE ?? 'fake-output.txt';
@@ -20,6 +21,8 @@ if (process.argv[2] === 'cancel') {
   console.error('Fixture cancellation failure');
   process.exit(1);
 }
+
+if (process.env.FAKE_CODEX_DELAY_MS) await delay(Number(process.env.FAKE_CODEX_DELAY_MS));
 
 const errors = new Map([
   ['rate-limit', '429 Too Many Requests: rate limit exceeded'],
@@ -50,6 +53,8 @@ if (mode === 'quota') {
   setInterval(() => {}, 60_000);
 } else if (mode === 'same') {
   writeFileSync(file, 'same\n');
+} else if (mode === 'overwrite') {
+  writeFileSync(file, process.env.FAKE_CODEX_CONTENT ?? 'fixture change\n');
 } else if (mode === 'success') {
   const old = readFileSync(file, { encoding: 'utf8', flag: 'a+' });
   const k = old ? old.split('\n').length + (old.endsWith('\n') ? 0 : 1) : 1;
