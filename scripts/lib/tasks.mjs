@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { writeBrief } from './brief.mjs';
 import { resolveCompanion, runCodex } from './codex.mjs';
 import { defaults, loadConfig } from './config.mjs';
+import { collectEvidence, noProgress } from './evidence.mjs';
 import { parseReport } from './report.mjs';
 import { redact, refuseSecrets } from './secrets.mjs';
 import { baseCommit, createTask, loadTask, relayPath, saveTask, withTaskLock, writeNew } from './store.mjs';
@@ -53,18 +54,20 @@ export function plan(root, options) {
 /** @param {string} root @param {string} id */
 export async function delegate(root, id) {
   const { model, effort } = loadConfig(root).executors.codex;
-  const { task, companion, attempt, prompt, resumeLast } = withTaskLock(root, id, () => {
+  const { task, companion, attempt, prompt, resumeLast } = await withTaskLock(root, id, () => {
     const task = loadTask(root, id);
     if (task.status !== 'planned' && task.status !== 'correcting') {
       throw new Error(`Cannot delegate task ${id} from status ${task.status}.`);
     }
     const companion = resolveCompanion();
     const previous = task.attempts.at(-1);
-    const resumeLast = task.status === 'correcting' && previous?.executor === 'codex';
+    // Attempts from ticket 01 ran in place and did not store a workspace.
+    const resumeLast = task.status === 'correcting' && previous?.executor === 'codex'
+      && (previous.workspace ?? root) === task.workspace;
     /** @type {import('./store.mjs').RunningAttempt} */
     const attempt = {
       n: (previous?.n ?? 0) + 1, executor: 'codex', backend: 'codex-plugin',
-      startedAt: new Date().toISOString(), pid: null,
+      workspace: task.workspace, startedAt: new Date().toISOString(), pid: null,
     };
     const prompt = writeBrief(root, task, attempt.n);
     task.status = 'executing';
@@ -92,4 +95,86 @@ export async function delegate(root, id) {
   delete task.pid;
   saveTask(root, task);
   return { action: 'evaluate', task };
+}
+
+/** @param {import('./store.mjs').Task} task @param {string} command */
+function evaluationAttempt(task, command) {
+  if (task.status !== 'awaiting-evaluation') {
+    throw new Error(`${command} refused: task ${task.id} is ${task.status}, expected awaiting-evaluation.`);
+  }
+  const attempt = task.attempts.at(-1);
+  if (!attempt || !('endedAt' in attempt)) throw new Error(`${command} refused: no finished attempt.`);
+  return attempt;
+}
+
+/** @param {string} root @param {string} id */
+export function evidence(root, id) {
+  return withTaskLock(root, id, async () => {
+    const task = loadTask(root, id);
+    const attempt = evaluationAttempt(task, 'evidence');
+    const config = loadConfig(root);
+    attempt.evidence = await collectEvidence(
+      root, task, attempt.n, task.verify ?? config.verify, config.verifyTimeoutSeconds,
+    );
+    const { collectedAt, changedFiles, diffStat, diffPath, verify, allPassed } = attempt.evidence;
+    task.updatedAt = collectedAt;
+    saveTask(root, task);
+    return { task: id, attempt: attempt.n, changedFiles, diffStat, diffPath, verify, allPassed, noProgress: noProgress(task) };
+  });
+}
+
+/** @param {import('./store.mjs').FinishedAttempt} attempt @param {boolean} [allowEmpty] */
+function requirePassingEvidence(attempt, allowEmpty) {
+  const evidence = attempt.evidence;
+  if (!evidence) throw new Error('accept refused: the latest attempt has no evidence.');
+  if (!(Date.parse(evidence.collectedAt) >= Date.parse(attempt.endedAt))) {
+    throw new Error('accept refused: the latest attempt has stale evidence.');
+  }
+  for (const { command, exitCode, timedOut } of evidence.verify) {
+    if (timedOut) throw new Error(`accept refused: verify command \`${command}\` timed out.`);
+    if (exitCode !== 0) throw new Error(`accept refused: verify command \`${command}\` failed (exit ${exitCode}).`);
+  }
+  if (!evidence.changedFiles.length && !allowEmpty) {
+    throw new Error('accept refused: the diff is empty. Use --allow-empty to accept it.');
+  }
+}
+
+/**
+ * @param {string} root
+ * @param {string} id
+ * @param {'accept' | 'reject'} decision
+ * @param {{'allow-empty'?: boolean, feedback?: string, 'feedback-file'?: string}} options
+ */
+export function verdict(root, id, decision, options) {
+  return withTaskLock(root, id, () => {
+    const task = loadTask(root, id);
+    const attempt = evaluationAttempt(task, decision);
+    const at = new Date().toISOString();
+    task.updatedAt = at;
+    if (decision === 'accept') {
+      requirePassingEvidence(attempt, options['allow-empty']);
+      attempt.verdict = { decision, at };
+      task.status = 'accepted';
+      saveTask(root, task);
+      return { action: 'done', task };
+    }
+
+    const feedbackFile = options['feedback-file'];
+    if (options.feedback !== undefined && feedbackFile !== undefined) {
+      throw new Error('reject refused: provide either --feedback or --feedback-file.');
+    }
+    const feedback = feedbackFile === undefined ? options.feedback : readFileSync(feedbackFile, 'utf8');
+    if (!feedback?.trim()) throw new Error('reject refused: provide non-empty feedback with --feedback or --feedback-file.');
+    refuseSecrets([feedback]);
+    attempt.verdict = { decision, feedback: redact(feedback), at };
+
+    const counted = task.attempts.filter((item) =>
+      'outcome' in item && (item.outcome === 'completed' || item.outcome === 'executor-error')).length;
+    const limit = loadConfig(root).maxAttempts + (task.extraAttempts ?? 0);
+    const reason = counted >= limit ? 'attempts-exhausted' : noProgress(task) ? 'no-progress' : undefined;
+    task.status = reason ? 'blocked' : 'correcting';
+    if (reason) task.blockedReason = reason;
+    saveTask(root, task);
+    return reason ? { action: 'blocked', task, reason } : { action: 'delegate', task };
+  });
 }

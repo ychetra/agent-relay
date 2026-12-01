@@ -331,7 +331,8 @@ test('a correcting task resumes the previous Codex attempt with a new brief', (t
   json(root, ['init']);
   const task = create(root);
   const { task: first } = json(root, ['delegate', task.id]);
-  // Seed the correction checkpoint that the verdict command will write in ticket 02.
+  // Seed a ticket 01 correction checkpoint without an attempt workspace or verdict.
+  delete first.attempts[0].workspace;
   writeFileSync(join(root, '.relay', 'tasks', `${task.id}.json`),
     JSON.stringify({ ...first, status: 'correcting' }));
   const log = join(root, 'companion.log');
@@ -339,7 +340,7 @@ test('a correcting task resumes the previous Codex attempt with a new brief', (t
   const prompt = join(root, '.relay', 'runs', task.id, 'attempt-2.prompt.md');
   assert.deepEqual(JSON.parse(read(log)).argv, ['task', '--write', '--prompt-file', prompt, '--resume-last']);
   assert.equal(read(join(root, 'fake-output.txt')), 'attempt 1\nattempt 2\n');
-  assert.match(read(prompt), /Previous-attempt feedback/);
+  assert.match(read(prompt), /Previous attempt feedback/);
   assert.deepEqual(second.attempts[0], first.attempts[0]);
   assert.equal(second.attempts[1].n, 2);
   assert.equal(second.status, 'awaiting-evaluation');

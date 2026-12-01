@@ -10,3 +10,4 @@
 - [ ] a new process sees unfinished tasks via `context --hook`
 - [ ] cancel of a hanging fake Codex leaves task `cancelled`, lock released, files intact
 - [ ] stale `executing` → `interrupted` → `resume` → `correcting`
+- [ ] (from 02 review) a diff containing a credential-shaped string no longer throws inside `evidence`: evidence is stored with `secretsDetected: true` (diff file not written, changed files listed) and `verdict accept` is refused with a clear message

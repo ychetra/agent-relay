@@ -4,7 +4,7 @@
 import { parseArgs } from 'node:util';
 import { redact } from './lib/secrets.mjs';
 import { listTasks, loadTask, repoRoot } from './lib/store.mjs';
-import { delegate, init, plan } from './lib/tasks.mjs';
+import { delegate, evidence, init, plan, verdict } from './lib/tasks.mjs';
 
 /** @param {unknown} value */
 function printJson(value) {
@@ -40,6 +40,30 @@ async function main([command, ...args]) {
       printJson(await delegate(repoRoot(), id));
       break;
     }
+    case 'evidence': {
+      const { positionals: [id, ...rest] } = parseArgs({ args, allowPositionals: true });
+      if (!id || rest.length) throw new Error('Usage: relay evidence <id>');
+      printJson(await evidence(repoRoot(), id));
+      break;
+    }
+    case 'verdict': {
+      const { values, positionals: [id, decision, ...rest] } = parseArgs({
+        args, allowPositionals: true, options: {
+          'allow-empty': { type: 'boolean' }, feedback: { type: 'string' }, 'feedback-file': { type: 'string' },
+        },
+      });
+      if (!id || rest.length || (decision !== 'accept' && decision !== 'reject')) {
+        throw new Error('Usage: relay verdict <id> accept [--allow-empty] | reject (--feedback <text> | --feedback-file <f>)');
+      }
+      if (decision === 'accept' && (values.feedback !== undefined || values['feedback-file'] !== undefined)) {
+        throw new Error('accept refused: feedback is only valid for rejection.');
+      }
+      if (decision === 'reject' && values['allow-empty'] !== undefined) {
+        throw new Error('reject refused: --allow-empty is only valid for acceptance.');
+      }
+      printJson(await verdict(repoRoot(), id, decision, values));
+      break;
+    }
     case 'status': {
       const { values, positionals: [id, ...rest] } = parseArgs({
         args, allowPositionals: true, options: { json: { type: 'boolean' } },
@@ -63,7 +87,7 @@ async function main([command, ...args]) {
       break;
     }
     default:
-      throw new Error('Usage: relay <init|task create|delegate|status>');
+      throw new Error('Usage: relay <init|task create|delegate|evidence|verdict|status>');
   }
 }
 

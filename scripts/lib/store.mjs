@@ -10,16 +10,21 @@ import { dirname, join } from 'node:path';
 
 /**
  * @typedef {{
- *   n: number, executor: 'codex', backend: 'codex-plugin', startedAt: string, pid: number | null
+ *   n: number, executor: 'codex', backend: 'codex-plugin', startedAt: string, pid: number | null,
+ *   workspace?: string
  * }} RunningAttempt
+ * @typedef {{decision: 'accept', at: string} | {decision: 'reject', feedback: string, at: string}} Verdict
+ * @typedef {'attempts-exhausted' | 'no-progress'} BlockedReason
  * @typedef {RunningAttempt & {
  *   endedAt: string, durationMs: number, exitCode: number, outcome: 'completed' | 'executor-error',
- *   report: import('./report.mjs').RelayReport | null, outputTail: string
+ *   report: import('./report.mjs').RelayReport | null, outputTail: string,
+ *   evidence?: import('./evidence.mjs').Evidence, verdict?: Verdict
  * }} FinishedAttempt
  * @typedef {{
  *   id: string, title: string, kind: string, criteria: string[], brief?: string,
  *   verify: string[] | null, baseCommit: string, workspace: string,
- *   status: 'planned' | 'correcting' | 'executing' | 'awaiting-evaluation',
+ *   status: 'planned' | 'correcting' | 'executing' | 'awaiting-evaluation' | 'accepted' | 'blocked',
+ *   blockedReason?: BlockedReason, extraAttempts?: number,
  *   attempts: (RunningAttempt | FinishedAttempt)[], pid?: number, createdAt: string, updatedAt: string
  * }} Task
  */
@@ -67,11 +72,11 @@ export function writeNew(path, contents) {
   }
 }
 
-/** @param {string} path @param {unknown} data */
-function writeJson(path, data) {
+/** @param {string} path @param {string | Buffer} contents @param {number} [mode] */
+export function writeAtomic(path, contents, mode) {
   const temporary = join(dirname(path), `.tmp-${randomUUID()}`);
   try {
-    writeFileSync(temporary, JSON.stringify(data, null, 2) + '\n', { flag: 'wx' });
+    writeFileSync(temporary, contents, { flag: 'wx', mode });
     renameSync(temporary, path);
   } finally {
     rmSync(temporary, { force: true });
@@ -88,7 +93,7 @@ function taskPath(root, id) {
 
 /** @param {string} root @param {Task} task */
 export function saveTask(root, task) {
-  writeJson(taskPath(root, task.id), task);
+  writeAtomic(taskPath(root, task.id), JSON.stringify(task, null, 2) + '\n');
 }
 
 /** @param {string} root @param {string} id @returns {Task} */
@@ -138,13 +143,13 @@ export function createTask(root, fields) {
 }
 
 /** @template T @param {string} root @param {string} id @param {() => T} transition */
-export function withTaskLock(root, id, transition) {
+export async function withTaskLock(root, id, transition) {
   taskPath(root, id);
   mkdirSync(relayPath(root, 'locks'), { recursive: true });
-  const lock = relayPath(root, 'locks', `${id}.delegate`);
-  if (!writeNew(lock, '')) throw new Error(`Task ${id} is already being delegated.`);
+  const lock = relayPath(root, 'locks', `${id}.transition`);
+  if (!writeNew(lock, '')) throw new Error(`Task ${id} already has a transition in progress.`);
   try {
-    return transition();
+    return await transition();
   } finally {
     rmSync(lock);
   }

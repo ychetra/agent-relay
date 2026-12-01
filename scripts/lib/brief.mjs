@@ -11,6 +11,10 @@ export function writeBrief(root, task, n) {
   const directory = relayPath(root, 'runs', task.id);
   const path = join(directory, `attempt-${n}.prompt.md`);
   const context = contextPaths.filter((pointer) => existsSync(join(root, pointer)));
+  const previous = task.attempts.at(-1);
+  const finished = previous && 'endedAt' in previous ? previous : undefined;
+  const rejection = finished?.verdict?.decision === 'reject' ? finished.verdict : undefined;
+  const changedFiles = finished?.evidence?.changedFiles;
   mkdirSync(directory, { recursive: true });
   writeFileSync(path, [
     `# ${task.id} — ${task.title}`,
@@ -29,15 +33,17 @@ export function writeBrief(root, task, n) {
     '',
     ...context.map((pointer) => `- \`${pointer}\``),
     '',
-    '## Previous-attempt feedback',
+    '## Previous attempt feedback',
     '',
-    '_No feedback provided._',
+    rejection?.feedback ?? '_No feedback provided._',
+    ...(changedFiles?.length ? ['', 'Files changed in the previous attempt:', ...changedFiles.map((file) => `- ${JSON.stringify(file)}`)] : []),
     '',
     '## Rules',
     '',
     '- Do not commit, push, or change branches.',
     '- Include no secrets in files or in your report.',
     '- Run relevant tests.',
+    "- The sandbox may have no network access: dependencies are already installed; don't install packages — if one is truly needed, stop and say so in the report.",
     '',
     '## Report',
     '',
