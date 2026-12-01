@@ -21,5 +21,13 @@ ticket's dependencies and acceptance criteria before starting. Record
 architecture decisions in [docs/adr/](docs/adr/).
 
 Never commit secrets. Pull requests require passing tests and type checking.
-The planned `scripts/smoke.mjs` will exercise real providers manually in a
-disposable repository, outside `npm test` and CI.
+
+## Manual smoke test
+
+With the official Codex plugin installed and ready (`/codex:setup`), run
+`node scripts/smoke.mjs` to exercise real Codex delegation, an intentional
+rejection and correction, and a simulated quota error in a disposable Git
+repository. The quota stage verifies the Sonnet handoff. Claude Code is
+needed to run the subagent itself. The script prints a JSON summary and exits
+nonzero on failure. Use `--keep` to retain the temporary repository for
+inspection. This check runs outside `npm test` and CI.

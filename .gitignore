@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 .relay/tasks/
 .relay/runs/
 .relay/locks/

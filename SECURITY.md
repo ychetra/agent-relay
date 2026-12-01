@@ -11,9 +11,10 @@ executor output tails and reports.
 AgentRelay's workflow requires explicit authorization for pushes, merges into
 protected branches, and deployments.
 
-The planned isolated worktrees keep task edits separate from the user's
-existing changes. The planned opt-in Sandcastle backend stops the attempt if
-isolation cannot be established.
+Isolated Git worktrees keep task edits separate from the user's existing
+changes. Worktrees separate checkouts at the Git level. The opt-in Sandcastle
+backend is in progress and is designed to stop the attempt if OS isolation
+cannot be established.
 
 ## Limits
 
