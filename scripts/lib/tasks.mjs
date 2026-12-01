@@ -1,26 +1,27 @@
 // @ts-check
 
 import { mkdirSync, readFileSync } from 'node:fs';
-import { writeBrief } from './brief.mjs';
-import { runCodex } from './codex.mjs';
+import { briefPath, writeBrief } from './brief.mjs';
+import { emptyBrain } from './brain.mjs';
+import { cancelCodex, runCodex } from './codex.mjs';
 import { defaults, loadConfig } from './config.mjs';
 import { collectEvidence, noProgress } from './evidence.mjs';
 import { parseReport } from './report.mjs';
 import { route, routeAfterProviderError } from './router.mjs';
 import { redact, refuseSecrets } from './secrets.mjs';
-import { baseCommit, createTask, loadTask, now, relayPath, saveTask, withTaskLock, writeNew } from './store.mjs';
+import {
+  baseCommit, createTask, hasCode, loadTask, now, processIsAlive, readTask, recoverTask, relayPath, saveTask, stopAttempt,
+  withTaskLock, writeNew,
+} from './store.mjs';
 
-const brain = [
-  '# Project brain', '## Requirements', '## Decisions', '## Constraints',
-  '## Conventions', '## Design', '## Lessons',
-].join('\n\n') + '\n';
+/** @typedef {Extract<import('./store.mjs').RunningAttempt, {executor: 'sonnet'}>} SonnetAttempt */
 
 /** @param {string} root */
 export function init(root) {
   mkdirSync(relayPath(root), { recursive: true });
   const contents = {
     'config.json': JSON.stringify(defaults, null, 2) + '\n',
-    'brain.md': brain,
+    'brain.md': emptyBrain,
     '.gitignore': 'tasks/\nruns/\nlocks/\nworktrees/\nhealth.json\n',
   };
   const created = Object.entries(contents)
@@ -70,6 +71,24 @@ function nextAttempt(task) {
   return { n: (task.attempts.at(-1)?.n ?? 0) + 1, workspace: task.workspace, startedAt: now().toISOString() };
 }
 
+/** @param {import('./store.mjs').Task} task @param {string} command */
+function pendingSonnetAttempt(task, command) {
+  const attempt = task.attempts.at(-1);
+  if (attempt?.executor !== 'sonnet' || 'endedAt' in attempt) {
+    throw new Error(`${command} refused: no pending Sonnet attempt.`);
+  }
+  return attempt;
+}
+
+/** @param {string} root @param {import('./store.mjs').Task} task @param {SonnetAttempt} attempt */
+function sonnetHandoff(root, task, attempt) {
+  return {
+    action: 'spawn-subagent', agent: 'agent-relay:sonnet-executor',
+    model: attempt.model ?? loadConfig(root).executors.fallback.model,
+    promptFile: briefPath(root, task.id, attempt.n), workspace: attempt.workspace ?? task.workspace, task,
+  };
+}
+
 /**
  * @param {string} root @param {import('./store.mjs').Task} task @param {typeof defaults} config
  * @param {import('./router.mjs').Fallback} routing
@@ -83,20 +102,20 @@ function handoff(root, task, config, routing) {
     saveTask(root, task);
     return { action: 'blocked', reason: `no executor available: ${reason}`, task };
   }
-  const promptFile = startAttempt(root, task, {
-    ...nextAttempt(task), executor, backend: 'claude-subagent', routing: { executor, reason },
-  });
-  return {
-    action: 'spawn-subagent', agent: 'agent-relay:sonnet-executor', model: config.executors.fallback.model,
-    promptFile, workspace: task.workspace, task,
+  /** @type {SonnetAttempt} */
+  const attempt = {
+    ...nextAttempt(task), executor, backend: 'claude-subagent', model: config.executors.fallback.model,
+    routing: { executor, reason },
   };
+  startAttempt(root, task, attempt);
+  return sonnetHandoff(root, task, attempt);
 }
 
 /** @param {string} root @param {string} id @param {import('./router.mjs').Routing['executor']} [explicitExecutor] */
 export async function delegate(root, id, explicitExecutor) {
   const config = loadConfig(root);
   const started = await withTaskLock(root, id, () => {
-    const task = loadTask(root, id);
+    const task = recoverTask(root, loadTask(root, id));
     if (task.status !== 'planned' && task.status !== 'correcting') {
       throw new Error(`Cannot delegate task ${id} from status ${task.status}.`);
     }
@@ -112,27 +131,115 @@ export async function delegate(root, id, explicitExecutor) {
     };
     task.pid = process.pid;
     const prompt = startAttempt(root, task, attempt);
-    return { task, attempt, prompt, resumeLast };
+    const completion = runCodex({
+      workspace: task.workspace, prompt, ...config.executors.codex, resumeLast,
+    }, (pid) => {
+      attempt.pid = pid;
+      saveTask(root, task);
+    });
+    return { attempt, completion };
   });
   if ('action' in started) return started;
 
-  const { task, attempt, prompt, resumeLast } = started;
-  const { exitCode, stdout, stderr, durationMs, providerError } = await runCodex({
-    workspace: task.workspace, prompt, ...config.executors.codex, resumeLast,
-  }, (pid) => {
-    attempt.pid = pid;
-    saveTask(root, task);
+  const { attempt, completion } = started;
+  const { exitCode, stdout, stderr, durationMs, providerError } = await completion;
+  return withTaskLock(root, id, () => {
+    const task = loadTask(root, id);
+    if (task.status === 'cancelled') return { action: 'cancelled', task };
+    if (task.status !== 'executing' || task.pid !== process.pid || task.attempts.at(-1)?.n !== attempt.n) {
+      throw new Error(`Task ${id} is no longer executing attempt ${attempt.n}.`);
+    }
+    const endedAt = now().toISOString();
+    task.attempts[task.attempts.length - 1] = {
+      ...attempt, endedAt, durationMs, exitCode,
+      outcome: providerError ? `provider-error:${providerError}` : exitCode === 0 ? 'completed' : 'executor-error',
+      report: parseReport(stdout), outputTail: redact(stdout + stderr).slice(-4000),
+    };
+    delete task.pid;
+    if (providerError) return handoff(root, task, config, routeAfterProviderError(root, providerError, config, endedAt));
+    return awaitEvaluation(root, task, endedAt);
   });
+}
 
-  const endedAt = now().toISOString();
-  task.attempts[task.attempts.length - 1] = {
-    ...attempt, endedAt, durationMs, exitCode,
-    outcome: providerError ? `provider-error:${providerError}` : exitCode === 0 ? 'completed' : 'executor-error',
-    report: parseReport(stdout), outputTail: redact(stdout + stderr).slice(-4000),
-  };
-  delete task.pid;
-  if (providerError) return handoff(root, task, config, routeAfterProviderError(root, providerError, config, endedAt));
-  return awaitEvaluation(root, task, endedAt);
+/** @param {number} target */
+function terminate(target) {
+  try {
+    process.kill(target, 'SIGTERM');
+  } catch (error) {
+    if (!hasCode(error, 'ESRCH')) throw error;
+  }
+}
+
+/** @param {string} root @param {string} id */
+export function cancel(root, id) {
+  return withTaskLock(root, id, () => {
+    const task = loadTask(root, id);
+    if (task.status === 'accepted' || task.status === 'cancelled') {
+      throw new Error(`Cannot cancel task ${id} from status ${task.status}.`);
+    }
+    const executing = task.status === 'executing';
+    const { pid } = task;
+    const attempt = task.attempts.at(-1);
+    if (executing && attempt?.executor === 'codex' && !('endedAt' in attempt)
+        && attempt.pid && Number.isInteger(attempt.pid) && attempt.pid > 0) {
+      terminate(-attempt.pid);
+    }
+    stopAttempt(task, 'cancelled');
+    saveTask(root, task);
+    if (executing) {
+      if (pid && Number.isInteger(pid) && pid > 0 && pid !== process.pid && processIsAlive(pid)) terminate(pid);
+      cancelCodex(task.workspace);
+    }
+    return { action: 'cancelled', task };
+  });
+}
+
+/** @param {string} root @param {import('./store.mjs').Task} task */
+function resumeAction(root, task) {
+  switch (task.status) {
+    case 'planned':
+    case 'correcting':
+      return { action: 'delegate', task };
+    case 'awaiting-evaluation':
+      return { action: 'evaluate', task };
+    case 'awaiting-executor':
+      return sonnetHandoff(root, task, pendingSonnetAttempt(task, 'resume'));
+    case 'executing':
+      return { action: 'wait', task };
+    case 'accepted':
+      throw new Error('already accepted');
+    case 'blocked':
+    case 'interrupted':
+    case 'cancelled':
+      return undefined;
+    default:
+      throw new Error(`Cannot resume task ${task.id} from status ${task.status}.`);
+  }
+}
+
+/** @param {string} root @param {string} id @param {string} [extend] */
+export async function resume(root, id, extend) {
+  const extra = Number(extend ?? 0);
+  if (extend !== undefined && (!/^\d+$/.test(extend) || extra < 1 || extra > 10)) {
+    throw new Error('resume refused: --extend must be an integer from 1 to 10.');
+  }
+  const next = resumeAction(root, await readTask(root, id));
+  if (next) return next;
+  return withTaskLock(root, id, () => {
+    const task = recoverTask(root, loadTask(root, id));
+    const next = resumeAction(root, task);
+    if (next) return next;
+    if (task.status === 'blocked' && task.blockedReason === 'attempts-exhausted' && !extra) {
+      throw new Error('resume refused: attempts exhausted. Pass --extend <n> to add attempts.');
+    }
+    if (extra) task.extraAttempts = (task.extraAttempts ?? 0) + extra;
+    task.status = task.attempts.some((attempt) => 'endedAt' in attempt && (attempt.evidence || attempt.verdict))
+      ? 'correcting' : 'planned';
+    delete task.blockedReason;
+    task.updatedAt = now().toISOString();
+    saveTask(root, task);
+    return { action: 'delegate', task };
+  });
 }
 
 /** @param {string} root @param {import('./store.mjs').Task} task @param {string} endedAt */
@@ -150,10 +257,7 @@ export function record(root, id, reportFile) {
     if (task.status !== 'awaiting-executor') {
       throw new Error(`record refused: task ${id} is ${task.status}, expected awaiting-executor.`);
     }
-    const attempt = task.attempts.at(-1);
-    if (attempt?.executor !== 'sonnet' || 'endedAt' in attempt) {
-      throw new Error('record refused: no pending Sonnet attempt.');
-    }
+    const attempt = pendingSonnetAttempt(task, 'record');
     const output = readFileSync(reportFile, 'utf8');
     const endedAt = now().toISOString();
     task.attempts[task.attempts.length - 1] = {
@@ -183,10 +287,13 @@ export function evidence(root, id) {
     attempt.evidence = await collectEvidence(
       root, task, attempt.n, task.verify ?? config.verify, config.verifyTimeoutSeconds,
     );
-    const { collectedAt, changedFiles, diffStat, diffPath, verify, allPassed } = attempt.evidence;
+    const { collectedAt, changedFiles, diffStat, diffPath, verify, allPassed, secretsDetected } = attempt.evidence;
     task.updatedAt = collectedAt;
     saveTask(root, task);
-    return { task: id, attempt: attempt.n, changedFiles, diffStat, diffPath, verify, allPassed, noProgress: noProgress(task) };
+    return {
+      task: id, attempt: attempt.n, changedFiles, diffStat, diffPath, verify, allPassed, secretsDetected,
+      noProgress: noProgress(task),
+    };
   });
 }
 
@@ -194,6 +301,7 @@ export function evidence(root, id) {
 function requirePassingEvidence(attempt, allowEmpty) {
   const evidence = attempt.evidence;
   if (!evidence) throw new Error('accept refused: the latest attempt has no evidence.');
+  if (evidence.secretsDetected) throw new Error('accept refused: the diff contains a possible credential');
   if (!(Date.parse(evidence.collectedAt) >= Date.parse(attempt.endedAt))) {
     throw new Error('accept refused: the latest attempt has stale evidence.');
   }

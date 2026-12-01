@@ -2,11 +2,12 @@
 // @ts-check
 
 import { parseArgs } from 'node:util';
+import { context, formatContext, hookContext, learn } from './lib/brain.mjs';
 import { getConfig, setConfig } from './lib/config.mjs';
 import { doctor } from './lib/router.mjs';
 import { redact } from './lib/secrets.mjs';
-import { listTasks, loadTask, repoRoot } from './lib/store.mjs';
-import { delegate, evidence, init, plan, record, verdict } from './lib/tasks.mjs';
+import { listTasks, readTask, repoRoot } from './lib/store.mjs';
+import { cancel, delegate, evidence, init, plan, record, resume, verdict } from './lib/tasks.mjs';
 
 /** @param {unknown} value */
 function printJson(value) {
@@ -100,12 +101,12 @@ async function main([command, ...args]) {
       });
       if (rest.length) throw new Error('Usage: relay status [id] [--json]');
       const root = repoRoot();
-      const task = id === undefined ? null : loadTask(root, id);
+      const task = id === undefined ? null : await readTask(root, id);
       if (task && values.json) {
         printJson(task);
         break;
       }
-      const tasks = task ? [task] : listTasks(root);
+      const tasks = task ? [task] : await listTasks(root);
       if (values.json) {
         printJson({ tasks });
       } else {
@@ -116,14 +117,54 @@ async function main([command, ...args]) {
       }
       break;
     }
+    case 'learn': {
+      const { values } = parseArgs({
+        args, options: {
+          kind: { type: 'string' }, text: { type: 'string' },
+          assumption: { type: 'boolean' }, source: { type: 'string' },
+        },
+      });
+      printJson(await learn(repoRoot(), values));
+      break;
+    }
+    case 'context': {
+      const { values } = parseArgs({ args, options: { json: { type: 'boolean' }, hook: { type: 'boolean' } } });
+      const root = repoRoot();
+      if (values.hook) {
+        const summary = await hookContext(root);
+        if (summary) console.log(summary);
+      } else {
+        const snapshot = await context(root);
+        if (values.json) printJson(snapshot);
+        else console.log(formatContext(snapshot));
+      }
+      break;
+    }
+    case 'resume': {
+      const { values: { extend }, positionals: [id, ...rest] } = parseArgs({
+        args, allowPositionals: true, options: { extend: { type: 'string' } },
+      });
+      if (!id || rest.length) throw new Error('Usage: relay resume <id> [--extend <n>]');
+      printJson(await resume(repoRoot(), id, extend));
+      break;
+    }
+    case 'cancel': {
+      const { positionals: [id, ...rest] } = parseArgs({ args, allowPositionals: true });
+      if (!id || rest.length) throw new Error('Usage: relay cancel <id>');
+      printJson(await cancel(repoRoot(), id));
+      break;
+    }
     default:
-      throw new Error('Usage: relay <init|config|doctor|task create|delegate|record|evidence|verdict|status>');
+      throw new Error('Usage: relay <init|config|doctor|task create|delegate|record|evidence|verdict|status|learn|context|resume|cancel>');
   }
 }
 
+const argv = process.argv.slice(2);
 try {
-  await main(process.argv.slice(2));
+  await main(argv);
 } catch (error) {
-  printJson({ error: redact(error instanceof Error ? error.message : String(error)) });
-  process.exitCode = 1;
+  if (argv[0] !== 'context' || !argv.includes('--hook')) {
+    printJson({ error: redact(error instanceof Error ? error.message : String(error)) });
+    process.exitCode = 1;
+  }
 }

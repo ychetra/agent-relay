@@ -1,0 +1,32 @@
+{
+  "maxAttempts": 3,
+  "maxParallel": 2,
+  "verify": [
+    "npm test",
+    "npm run typecheck"
+  ],
+  "verifyTimeoutSeconds": 600,
+  "protectedBranches": [
+    "main",
+    "master"
+  ],
+  "autoOrchestrate": true,
+  "codexCooldownMinutes": 30,
+  "codexFailureThreshold": 2,
+  "executors": {
+    "codex": {
+      "model": null,
+      "effort": null
+    },
+    "fallback": {
+      "enabled": true,
+      "model": "sonnet"
+    }
+  },
+  "sandcastle": {
+    "enabled": false,
+    "sandbox": null,
+    "agent": "codex",
+    "model": null
+  }
+}

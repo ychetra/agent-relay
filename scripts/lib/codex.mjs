@@ -78,6 +78,17 @@ export function checkCodex(cwd) {
   return checks;
 }
 
+/** @param {string} workspace */
+export function cancelCodex(workspace) {
+  try {
+    execFileSync(process.execPath, [resolveCompanion(), 'cancel', '--json'], {
+      cwd: workspace, stdio: 'ignore', timeout: 5_000, killSignal: 'SIGKILL',
+    });
+  } catch {
+    // The companion may already be gone or have no cancellable job.
+  }
+}
+
 /**
  * @param {{
  *   workspace: string, prompt: string, model: string | null, effort: string | null, resumeLast: boolean

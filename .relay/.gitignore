@@ -1,0 +1,5 @@
+tasks/
+runs/
+locks/
+worktrees/
+health.json

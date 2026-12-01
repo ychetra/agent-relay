@@ -1,22 +1,26 @@
 // @ts-check
 
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { relayPath } from './store.mjs';
 
 const contextPaths = ['AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md', 'docs/adr/', '.relay/brain.md'];
 
+/** @param {string} root @param {string} id @param {number} n */
+export function briefPath(root, id, n) {
+  return relayPath(root, 'runs', id, `attempt-${n}.prompt.md`);
+}
+
 /** @param {string} root @param {import('./store.mjs').Task} task @param {import('./store.mjs').RunningAttempt} attempt */
 export function writeBrief(root, task, { n, executor }) {
-  const directory = relayPath(root, 'runs', task.id);
-  const path = join(directory, `attempt-${n}.prompt.md`);
+  const path = briefPath(root, task.id, n);
   const context = contextPaths.filter((pointer) => existsSync(join(root, pointer)));
-  const previous = [...task.attempts].reverse().find((item) =>
-    !('outcome' in item && item.outcome.startsWith('provider-error:')));
-  const finished = previous && 'endedAt' in previous ? previous : undefined;
-  const rejection = finished?.verdict?.decision === 'reject' ? finished.verdict : undefined;
-  const changedFiles = finished?.evidence?.changedFiles;
-  mkdirSync(directory, { recursive: true });
+  const previous = [...task.attempts].reverse()
+    .filter((attempt) => 'endedAt' in attempt)
+    .find((attempt) => attempt.evidence || attempt.verdict);
+  const rejection = previous?.verdict?.decision === 'reject' ? previous.verdict : undefined;
+  const changedFiles = previous?.evidence?.changedFiles;
+  mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, [
     `# ${task.id} — ${task.title}`,
     '',

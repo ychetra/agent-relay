@@ -18,9 +18,14 @@ function redactCredentials(text) {
   return text;
 }
 
+/** @param {string} text */
+export function containsCredentials(text) {
+  return redactCredentials(text) !== text;
+}
+
 /** @param {string[]} values */
 export function refuseSecrets(values) {
-  if (values.some((value) => redactCredentials(value) !== value)) {
+  if (values.some(containsCredentials)) {
     throw new Error('Task text contains a possible credential.');
   }
 }

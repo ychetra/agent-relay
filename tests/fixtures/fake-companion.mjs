@@ -15,6 +15,12 @@ if (process.argv[2] === 'setup' && process.argv[3] === '--json') {
   process.exit(0);
 }
 
+if (process.argv[2] === 'cancel') {
+  console.log('Fixture cancellation output');
+  console.error('Fixture cancellation failure');
+  process.exit(1);
+}
+
 const errors = new Map([
   ['rate-limit', '429 Too Many Requests: rate limit exceeded'],
   ['auth', '401 Unauthorized: please run codex login'],
@@ -40,6 +46,7 @@ if (mode === 'quota') {
   console.error(`Codex error: ${error}`);
   process.exitCode = 1;
 } else if (mode === 'hang') {
+  writeFileSync(file, 'Partial Codex changes\n');
   setInterval(() => {}, 60_000);
 } else if (mode === 'same') {
   writeFileSync(file, 'same\n');

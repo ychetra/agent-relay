@@ -13,20 +13,21 @@ import { dirname, join } from 'node:path';
  *   n: number, startedAt: string, workspace?: string, routing?: import('./router.mjs').Routing
  * } & (
  *   { executor: 'codex', backend: 'codex-plugin', pid: number | null }
- *   | { executor: 'sonnet', backend: 'claude-subagent' }
+ *   | { executor: 'sonnet', backend: 'claude-subagent', model?: string }
  * )} RunningAttempt
  * @typedef {{decision: 'accept', at: string} | {decision: 'reject', feedback: string, at: string}} Verdict
  * @typedef {'attempts-exhausted' | 'no-progress' | 'no-executor'} BlockedReason
  * @typedef {RunningAttempt & {
  *   endedAt: string, durationMs: number, exitCode?: number,
- *   outcome: 'completed' | 'executor-error' | `provider-error:${import('./codex.mjs').ProviderError}`,
+ *   outcome: 'completed' | 'executor-error' | 'cancelled' | 'interrupted' | `provider-error:${import('./codex.mjs').ProviderError}`,
  *   report: import('./report.mjs').RelayReport | null, outputTail: string,
  *   evidence?: import('./evidence.mjs').Evidence, verdict?: Verdict
  * }} FinishedAttempt
  * @typedef {{
  *   id: string, title: string, kind: string, criteria: string[], brief?: string,
  *   verify: string[] | null, baseCommit: string, workspace: string,
- *   status: 'planned' | 'correcting' | 'executing' | 'awaiting-executor' | 'awaiting-evaluation' | 'accepted' | 'blocked',
+ *   status: 'planned' | 'correcting' | 'executing' | 'awaiting-executor' | 'awaiting-evaluation'
+ *     | 'accepted' | 'blocked' | 'interrupted' | 'cancelled',
  *   blockedReason?: BlockedReason, extraAttempts?: number,
  *   attempts: (RunningAttempt | FinishedAttempt)[], pid?: number, createdAt: string, updatedAt: string
  * }} Task
@@ -116,8 +117,58 @@ export function loadTask(root, id) {
   }
 }
 
+/** @param {number} pid */
+export function processIsAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (hasCode(error, 'ESRCH')) return false;
+    if (hasCode(error, 'EPERM')) return true;
+    throw error;
+  }
+}
+
+/** @param {Task} task */
+function isInterrupted(task) {
+  const { pid } = task;
+  return task.status === 'executing' && typeof pid === 'number' && Number.isInteger(pid) && pid > 0
+    && !processIsAlive(pid);
+}
+
+/** @param {Task} task @param {'cancelled' | 'interrupted'} outcome */
+export function stopAttempt(task, outcome) {
+  const endedAt = now().toISOString();
+  const attempt = task.attempts.at(-1);
+  if (attempt && !('endedAt' in attempt)) {
+    task.attempts[task.attempts.length - 1] = {
+      ...attempt, endedAt, durationMs: Math.max(0, Date.parse(endedAt) - Date.parse(attempt.startedAt)),
+      outcome, report: null, outputTail: '',
+    };
+  }
+  task.status = outcome;
+  task.updatedAt = endedAt;
+  delete task.pid;
+}
+
+/** @param {string} root @param {Task} task */
+export function recoverTask(root, task) {
+  if (isInterrupted(task)) {
+    stopAttempt(task, 'interrupted');
+    saveTask(root, task);
+  }
+  return task;
+}
+
+/** @param {string} root @param {string} id */
+export async function readTask(root, id) {
+  const task = loadTask(root, id);
+  if (!isInterrupted(task)) return task;
+  return withTaskLock(root, id, () => recoverTask(root, loadTask(root, id)));
+}
+
 /** @param {string} root */
-export function listTasks(root) {
+export async function listTasks(root) {
   let files;
   try {
     files = readdirSync(relayPath(root, 'tasks'));
@@ -128,7 +179,7 @@ export function listTasks(root) {
   const ids = files.map((name) => name.endsWith('.json') ? name.slice(0, -5) : '')
     .filter((id) => taskId.test(id))
     .sort((a, b) => a.length - b.length || a.localeCompare(b));
-  return ids.map((id) => loadTask(root, id));
+  return Promise.all(ids.map((id) => readTask(root, id)));
 }
 
 /** @param {string} root @param {Omit<Task, 'id'>} fields */

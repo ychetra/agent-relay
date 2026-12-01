@@ -18,7 +18,7 @@ You are the **orchestrator**: you plan and judge, executors write code. Terms ar
 
 ## 1. Load context (once)
 
-`R context --json` → project brain, which project docs exist, unfinished tasks. Read only the docs relevant to the request. If an unfinished task matches the request, `R resume <id>` and continue it instead of creating a new one.
+`R context --json` → project brain, which project docs exist, unfinished tasks. Read only the docs relevant to the request. If an unfinished task matches the request, run `R resume <id>` and follow its action in step 4.
 
 ## 2. Pick the methodology by task kind
 
@@ -44,10 +44,12 @@ Model-invocable skills you may load when they fit: `tdd`, `diagnosing-bugs`, `co
 
 ## 4. Delegate
 
-Run `R delegate <id>` with the Bash tool's `run_in_background: true` (Codex can take longer than a foreground timeout) and wait for the completion notification. Then act on `action`:
+To start a new attempt, run `R delegate <id>` with the Bash tool's `run_in_background: true` (Codex can take longer than a foreground timeout) and wait for the completion notification. Use the action returned by `delegate` or `resume`.
 
+- `delegate` → start a new attempt as described above.
 - `evaluate` → step 5.
-- `spawn-subagent` → Codex is unavailable or kept failing; this is the recorded fallback. Call the Agent tool with `subagent_type` = the returned `agent`, `model` = the returned `model`, prompt: `Brief: <promptFile>\nWorkspace: <workspace>`. Write its final message to a file and run `R record <id> --report-file <file>`, then step 5.
+- `spawn-subagent` → if the Sonnet executor for this attempt is already running, wait for its final message. Otherwise call the Agent tool using the returned `agent` as `subagent_type`, the returned `model`, and the prompt `Brief: <promptFile>\nWorkspace: <workspace>`. Write the final message to a file and run `R record <id> --report-file <file>`, then go to step 5.
+- `wait` → wait for the running attempt's completion notification if available. Otherwise report that the attempt is running and use `R status <id>` to check progress. Once it finishes, run `R resume <id>` and follow its action.
 - `blocked` → stop; report the reason and `R status <id>`.
 
 Never implement the task yourself while it's delegated.

@@ -2,9 +2,9 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { redact, refuseSecrets } from './secrets.mjs';
+import { containsCredentials, redact } from './secrets.mjs';
 import { hasCode, now, relayPath, writeAtomic } from './store.mjs';
 
 /**
@@ -12,8 +12,8 @@ import { hasCode, now, relayPath, writeAtomic } from './store.mjs';
  *   command: string, exitCode: number, timedOut: boolean, durationMs: number, outputTail: string
  * }} Verification
  * @typedef {{
- *   collectedAt: string, changedFiles: string[], diffStat: string, diffHash: string, diffPath: string,
- *   verify: Verification[], allPassed: boolean
+ *   collectedAt: string, changedFiles: string[], diffStat: string, diffHash: string, diffPath: string | null,
+ *   verify: Verification[], allPassed: boolean, secretsDetected?: true
  * }} Evidence
  */
 
@@ -108,19 +108,23 @@ export async function collectEvidence(root, task, n, commands, timeoutSeconds) {
     throw new Error('evidence refused: verifyTimeoutSeconds is outside the supported timeout range.');
   }
   const { diff, changedFiles, diffStat } = await workspaceDiff(task.workspace, task.baseCommit);
-  refuseSecrets([diff.toString()]);
+  const secretsDetected = containsCredentials(diff.toString());
+  const directory = relayPath(root, 'runs', task.id);
+  const diffPath = join(directory, `attempt-${n}.diff`);
+  if (secretsDetected) rmSync(diffPath, { force: true });
   /** @type {Verification[]} */
   const verify = [];
   for (const command of commands) {
     verify.push(await runVerification(task.workspace, command, timeoutMs));
   }
-  const directory = relayPath(root, 'runs', task.id);
-  const diffPath = join(directory, `attempt-${n}.diff`);
-  mkdirSync(directory, { recursive: true });
-  writeAtomic(diffPath, diff, 0o600);
+  if (!secretsDetected) {
+    mkdirSync(directory, { recursive: true });
+    writeAtomic(diffPath, diff, 0o600);
+  }
   return {
     collectedAt: now().toISOString(), changedFiles: changedFiles.map(redact), diffStat: redact(diffStat),
-    diffHash: createHash('sha256').update(diff).digest('hex'), diffPath, verify,
+    diffHash: createHash('sha256').update(diff).digest('hex'), diffPath: secretsDetected ? null : diffPath, verify,
+    ...(secretsDetected ? { secretsDetected: true } : {}),
     allPassed: verify.every(({ exitCode, timedOut }) => exitCode === 0 && !timedOut),
   };
 }
