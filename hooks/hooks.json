@@ -1,0 +1,16 @@
+{
+  "description": "AgentRelay: surface unfinished tasks and the project brain at session start (silent when the repo has no .relay/).",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/relay.mjs\" context --hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

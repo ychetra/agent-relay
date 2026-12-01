@@ -1,0 +1,14 @@
+{
+  "name": "agent-relay",
+  "owner": { "name": "AgentRelay contributors" },
+  "description": "AgentRelay: Claude orchestrates, Codex executes, Claude verifies.",
+  "plugins": [
+    {
+      "name": "agent-relay",
+      "source": "./",
+      "description": "Bounded delegate-verify-correct loop: Codex primary executor, Sonnet fallback, persistent project brain, optional Sandcastle isolation.",
+      "category": "engineering",
+      "keywords": ["orchestration", "codex", "delegation", "verification"]
+    }
+  ]
+}
