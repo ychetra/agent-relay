@@ -5,7 +5,7 @@ import { refuseSecrets } from './secrets.mjs';
 import { hasCode, relayPath, withStateLock, writeAtomic } from './store.mjs';
 
 /** @type {{
- *   maxAttempts: number, maxParallel: number, verify: string[], verifyTimeoutSeconds: number,
+ *   maxAttempts: number, maxParallel: number, verify: string[], verifyTimeoutSeconds: number, worktreeSetup: string[],
  *   protectedBranches: string[], autoOrchestrate: boolean, codexCooldownMinutes: number,
  *   codexFailureThreshold: number,
  *   executors: {
@@ -20,6 +20,7 @@ export const defaults = {
   maxParallel: 2,
   verify: [],
   verifyTimeoutSeconds: 600,
+  worktreeSetup: [],
   protectedBranches: ['main', 'master'],
   autoOrchestrate: true,
   codexCooldownMinutes: 30,
@@ -55,6 +56,9 @@ function readConfig(root) {
 /** @param {string} root @returns {typeof defaults} */
 export function loadConfig(root) {
   const config = /** @type {DeepPartial<typeof defaults>} */ (readConfig(root));
+  if (config.worktreeSetup !== undefined && !shellCommands(config.worktreeSetup)) {
+    throw new Error('Invalid config value for worktreeSetup.');
+  }
   return {
     ...defaults,
     ...config,
@@ -83,6 +87,8 @@ const oneOf = (...options) => (/** @type {unknown} */ value) =>
 /** @param {unknown} value */
 const boolean = (value) => typeof value === 'boolean';
 /** @param {unknown} value */
+const shellCommands = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string' && item.trim() !== '');
+/** @param {unknown} value */
 const codexModel = (value) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(value);
 /** @param {unknown} value */
 const claudeId = (value) => typeof value === 'string' && /^claude-[a-z0-9-]+(\[1m\])?$/.test(value);
@@ -93,8 +99,9 @@ const codexEffort = oneOf('none', 'minimal', 'low', 'medium', 'high', 'xhigh');
 const validators = new Map([
   ['maxAttempts', integer(1, 10)],
   ['maxParallel', integer(1, 8)],
-  ['verify', (value) => Array.isArray(value) && value.every((item) => typeof item === 'string' && item.trim() !== '')],
+  ['verify', shellCommands],
   ['verifyTimeoutSeconds', integer(1, 7200)],
+  ['worktreeSetup', shellCommands],
   ['protectedBranches', (value) => Array.isArray(value) && value.every((item) => typeof item === 'string')],
   ['autoOrchestrate', boolean],
   ['codexCooldownMinutes', integer(1, 1440)],

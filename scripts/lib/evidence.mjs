@@ -17,11 +17,14 @@ import { hasCode, now, relayPath, writeAtomic } from './store.mjs';
  * }} Evidence
  */
 
-/** @param {string} workspace @param {string} command @param {number} timeoutMs @returns {Promise<Verification>} */
-function runVerification(workspace, command, timeoutMs) {
+/**
+ * @param {string} workspace @param {string} command @param {number} timeoutMs
+ * @param {NodeJS.ProcessEnv} [env] @returns {Promise<Verification>}
+ */
+export function runShellCommand(workspace, command, timeoutMs, env) {
   return new Promise((finish, fail) => {
     const started = performance.now();
-    const child = spawn('sh', ['-c', command], { cwd: workspace, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('sh', ['-c', command], { cwd: workspace, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let timedOut = false;
     let output = '';
     /** @param {string} chunk */
@@ -66,7 +69,7 @@ export async function collectEvidence(root, task, n, snapshot, commands, timeout
   /** @type {Verification[]} */
   const verify = [];
   for (const command of commands) {
-    verify.push(await runVerification(task.workspace, command, timeoutMs));
+    verify.push(await runShellCommand(task.workspace, command, timeoutMs));
   }
   if (!secretsDetected) {
     mkdirSync(directory, { recursive: true });

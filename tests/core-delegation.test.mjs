@@ -122,7 +122,7 @@ test('init preserves all existing files and restores individually missing files'
   assert.equal(read(join(root, '.relay', 'brain.md')), 'Existing project brain\n');
   assert.equal(read(join(root, '.relay', '.gitignore')), 'local/\n');
   assert.deepEqual(JSON.parse(read(join(root, '.relay', 'config.json'))), {
-    maxAttempts: 3, maxParallel: 2, verify: [], verifyTimeoutSeconds: 600,
+    maxAttempts: 3, maxParallel: 2, verify: [], verifyTimeoutSeconds: 600, worktreeSetup: [],
     protectedBranches: ['main', 'master'], autoOrchestrate: true,
     codexCooldownMinutes: 30, codexFailureThreshold: 2,
     executors: { codex: { model: null, effort: null }, fallback: { enabled: true, model: 'sonnet' } },

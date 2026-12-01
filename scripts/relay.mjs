@@ -50,7 +50,7 @@ async function main([command, ...args]) {
           isolate: { type: 'boolean' },
         },
       });
-      printJson(plan(repoRoot(), values));
+      printJson(await plan(repoRoot(), values));
       break;
     }
     case 'delegate': {

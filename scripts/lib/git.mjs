@@ -130,8 +130,13 @@ export function integrateBranch(root, branch, message) {
 
 /** @param {string} root @param {string} workspace */
 export function removeWorktree(root, workspace) {
-  // Verification may have left ignored build artifacts in this dedicated worktree.
+  // Setup or verification may have left build artifacts in this dedicated worktree.
   git(root, ['worktree', 'remove', '--force', workspace]);
+}
+
+/** @param {string} root @param {string} branch */
+export function deleteBranch(root, branch) {
+  git(root, ['branch', '-D', '--', branch]);
 }
 
 /** @param {string} workspace @param {string[]} args @returns {Promise<Buffer>} */

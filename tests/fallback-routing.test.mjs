@@ -189,12 +189,13 @@ test('config validates all supported keys and preserves other settings on disk',
   const path = join(root, '.relay', 'config.json');
   writeFileSync(path, JSON.stringify({ executors: { codex: { effort: 'high' } }, verify: ['true'] }));
   assert.equal(json(root, ['config', 'get']).maxAttempts, 3);
+  assert.deepEqual(json(root, ['config', 'get', 'worktreeSetup']), { key: 'worktreeSetup', value: [] });
   assert.deepEqual(json(root, ['config', 'get', 'executors.codex.model']), { key: 'executors.codex.model', value: null });
   for (const [key, value] of [
     ['executors.codex.model', 'gpt-5.4:latest'], ['executors.codex.effort', 'xhigh'],
     ['executors.fallback.model', 'claude-sonnet-4-6[1m]'], ['executors.fallback.enabled', false],
     ['maxAttempts', 10], ['maxParallel', 8], ['verify', ['git diff --check']],
-    ['verifyTimeoutSeconds', 7200], ['protectedBranches', ['release']], ['autoOrchestrate', false],
+    ['verifyTimeoutSeconds', 7200], ['worktreeSetup', ['true']], ['protectedBranches', ['release']], ['autoOrchestrate', false],
     ['codexCooldownMinutes', 1440], ['codexFailureThreshold', 1], ['sandcastle.enabled', true],
     ['sandcastle.sandbox', 'bwrap'], ['sandcastle.agent', 'claudeCode'], ['sandcastle.model', 'claude-opus-4-6[1m]'],
   ]) {
@@ -211,6 +212,7 @@ test('config validates all supported keys and preserves other settings on disk',
     ['executors.codex.model', '"--flag"'], ['executors.codex.effort', '"extreme"'],
     ['executors.fallback.model', '"gpt-5.4"'], ['sandcastle.model', '"bad model"'],
     ['maxAttempts', '11'], ['maxParallel', '0'], ['verify', '[" "]'], ['verifyTimeoutSeconds', '7201'],
+    ['worktreeSetup', '"true"'], ['worktreeSetup', '[""]'], ['worktreeSetup', '[" "]'], ['worktreeSetup', '["true", 1]'],
     ['protectedBranches', '[true]'], ['autoOrchestrate', '"false"'], ['executors.fallback.enabled', '0'],
     ['codexCooldownMinutes', '0'], ['codexFailureThreshold', '1.5'], ['sandcastle.enabled', 'null'],
     ['sandcastle.sandbox', 'null'], ['sandcastle.agent', '"sonnet"'],

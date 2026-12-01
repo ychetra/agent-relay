@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -22,9 +22,9 @@ function setup(t) {
   return root;
 }
 
-/** @param {string} root @param {string[]} flags @returns {Task} */
-function plan(root, flags = []) {
-  return json(root, ['task', 'create', '--title', 'Generate output', '--criterion', 'Writes a file', ...flags]);
+/** @param {string} root @param {string[]} flags @param {NodeJS.ProcessEnv} [env] @returns {Task} */
+function plan(root, flags = [], env) {
+  return json(root, ['task', 'create', '--title', 'Generate output', '--criterion', 'Writes a file', ...flags], env);
 }
 
 /** @param {string} root @param {string} file @param {string} content */
@@ -66,6 +66,66 @@ async function waitForCompanions(...paths) {
   }
   assert.fail(`Companions did not start: ${paths.join(', ')}`);
 }
+
+test('worktree setup runs before saving explicit and auto-isolated tasks', (t) => {
+  const root = setup(t);
+  commitFile(root, '.gitignore', 'node_modules\n');
+  const dependencies = join(root, 'node_modules');
+  mkdirSync(dependencies);
+  writeFileSync(join(dependencies, 'fixture.txt'), 'available\n');
+  const commands = [
+    'ln -s "$RELAY_ROOT/node_modules" node_modules',
+    'test ! -e "$RELAY_ROOT/.relay/tasks/$RELAY_TASK_ID.json" && test -f node_modules/fixture.txt'
+      + ' && printf "%s\\n" "$RELAY_TASK_ID" "$RELAY_SETUP_FIXTURE" > setup.txt',
+  ];
+  const env = { RELAY_ROOT: '/unused', RELAY_TASK_ID: 'unused', RELAY_SETUP_FIXTURE: 'inherited' };
+  json(root, ['config', 'set', 'worktreeSetup', JSON.stringify(commands)]);
+  const inPlace = plan(root, [], env);
+  assert.equal(inPlace.workspace, root);
+  assert.equal(inPlace.setup, undefined);
+  assert.equal(existsSync(join(root, 'setup.txt')), false);
+
+  const explicit = plan(root, ['--isolate'], env);
+  writeFileSync(join(root, 'user.txt'), 'dirty main worktree\n');
+  const automatic = plan(root, [], env);
+  assert.equal(automatic.isolationReason, 'dirty-main-tree');
+  for (const task of [explicit, automatic]) {
+    assert.equal(task.isolated, true);
+    assert.equal(readlinkSync(join(task.workspace, 'node_modules')), dependencies);
+    assert.equal(readFileSync(join(task.workspace, 'setup.txt'), 'utf8'), `${task.id}\ninherited\n`);
+    assert.ok(task.setup);
+    assert.deepEqual(task.setup.map(({ command, exitCode }) => ({ command, exitCode })),
+      commands.map((command) => ({ command, exitCode: 0 })));
+    assert.ok(task.setup.every(({ durationMs }) => Number.isInteger(durationMs) && durationMs >= 0));
+    assert.deepEqual(json(root, ['status', task.id, '--json']).setup, task.setup);
+  }
+});
+
+test('a failed or timed-out worktree setup removes the worktree and branch without saving the task', (t) => {
+  const root = setup(t);
+  const worktrees = git(root, 'worktree', 'list', '--porcelain');
+  const branches = git(root, 'branch', '--list');
+  const workspace = join(root, '.relay', 'worktrees', 't001');
+  const create = ['task', 'create', '--title', 'Generate output', '--criterion', 'Writes a file', '--isolate'];
+  json(root, ['config', 'set', 'verifyTimeoutSeconds', '1']);
+  for (const { command, exitCode, tail } of [
+    { command: "touch partial; printf 'prefix%0600dfailed' 0 >&2; exit 7", exitCode: 7, tail: '0'.repeat(494) + 'failed' },
+    { command: 'touch partial; printf waiting; sleep 30', exitCode: 124, tail: 'waiting' },
+  ]) {
+    const commands = [command, 'touch "$RELAY_ROOT/.relay/setup-continued"'];
+    json(root, ['config', 'set', 'worktreeSetup', JSON.stringify(commands)]);
+    assert.deepEqual(json(root, create, undefined, 1), {
+      error: `worktree setup failed: ${command} (exit ${exitCode}): ${tail}`,
+    });
+    assert.equal(existsSync(workspace), false);
+    assert.equal(git(root, 'worktree', 'list', '--porcelain'), worktrees);
+    assert.equal(git(root, 'branch', '--list'), branches);
+    assert.deepEqual(readdirSync(join(root, '.relay', 'tasks')), []);
+    assert.equal(existsSync(join(root, '.relay', 'setup-continued')), false);
+  }
+  json(root, ['config', 'set', 'worktreeSetup', '[]']);
+  assert.equal(plan(root, ['--isolate']).id, 't001');
+});
 
 test('dirty main auto-isolates and preserves staged, unstaged, and untracked user work', (t) => {
   const root = setup(t);

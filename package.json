@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
+    "@ai-hero/sandcastle": "^0.15.0",
     "@types/node": "^20.19.0",
     "typescript": "^5.9.3"
   }

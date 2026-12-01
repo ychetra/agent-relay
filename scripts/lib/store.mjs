@@ -25,10 +25,11 @@ export { repoRoot } from './git.mjs';
  *   report: import('./report.mjs').RelayReport | null, outputTail: string,
  *   evidence?: import('./evidence.mjs').Evidence, verdict?: Verdict, checkpoint?: string
  * }} FinishedAttempt
+ * @typedef {{command: string, exitCode: number, durationMs: number}} SetupResult
  * @typedef {{
  *   id: string, title: string, kind: string, criteria: string[], brief?: string,
  *   verify: string[] | null, baseCommit: string, workspace: string,
- *   isolated?: true, branch?: string, isolationReason?: 'dirty-main-tree', mergeCommit?: string,
+ *   isolated?: true, branch?: string, isolationReason?: 'dirty-main-tree', setup?: SetupResult[], mergeCommit?: string,
  *   status: 'planned' | 'correcting' | 'executing' | 'awaiting-executor' | 'awaiting-evaluation'
  *     | 'accepted' | 'blocked' | 'interrupted' | 'cancelled' | 'integrated',
  *   blockedReason?: BlockedReason, extraAttempts?: number,
@@ -170,8 +171,8 @@ export async function listTasks(root) {
   return Promise.all(taskIds(root).map((id) => readTask(root, id)));
 }
 
-/** @param {string} root @param {(id: string) => Omit<Task, 'id'>} fieldsFor */
-export function createTask(root, fieldsFor) {
+/** @param {string} root @param {(id: string) => Promise<Omit<Task, 'id'>>} fieldsFor */
+export async function createTask(root, fieldsFor) {
   mkdirSync(relayPath(root, 'tasks'), { recursive: true });
 
   for (let n = 1; ; n++) {
@@ -182,7 +183,7 @@ export function createTask(root, fieldsFor) {
     try {
       // A competing creator may have saved this id before we acquired the reservation.
       if (existsSync(path)) continue;
-      const task = { id, ...fieldsFor(id) };
+      const task = { id, ...await fieldsFor(id) };
       saveTask(root, task);
       return task;
     } finally {

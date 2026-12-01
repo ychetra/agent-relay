@@ -6,9 +6,9 @@ import { briefPath, writeBrief } from './brief.mjs';
 import { emptyBrain } from './brain.mjs';
 import { cancelCodex, runCodex } from './codex.mjs';
 import { defaults, loadConfig } from './config.mjs';
-import { collectEvidence, noProgress } from './evidence.mjs';
+import { collectEvidence, noProgress, runShellCommand } from './evidence.mjs';
 import {
-  addWorktree, checkpoint, currentBranch, head, integrateBranch, isDirty, merge, mergeInProgress,
+  addWorktree, checkpoint, currentBranch, deleteBranch, head, integrateBranch, isDirty, merge, mergeInProgress,
   removeWorktree, requireWorktreeBranch, resetWorktree, workspaceDiff,
 } from './git.mjs';
 import { parseReport } from './report.mjs';
@@ -42,7 +42,7 @@ export function init(root) {
  * @param {{title?: string, criterion?: string[], 'brief-file'?: string, kind?: string, verify?: string[], isolate?: boolean}} options
  */
 export function plan(root, options) {
-  loadConfig(root);
+  const { worktreeSetup, verifyTimeoutSeconds } = loadConfig(root);
   const { title, criterion: criteria, kind = 'feature', verify = null } = options;
   if (!title?.trim()) throw new Error('Provide a task title with --title.');
   if (!criteria?.length || criteria.some((criterion) => !criterion.trim())) {
@@ -56,7 +56,7 @@ export function plan(root, options) {
   const at = now().toISOString();
   const baseCommit = head(root);
   const autoIsolate = !options.isolate && isDirty(root, true);
-  return createTask(root, (id) => {
+  return createTask(root, async (id) => {
     /** @type {Omit<Task, 'id'>} */
     const fields = {
       title, kind, criteria, brief, verify, baseCommit, workspace: root,
@@ -68,6 +68,22 @@ export function plan(root, options) {
       fields.isolated = true;
       if (autoIsolate) fields.isolationReason = 'dirty-main-tree';
       addWorktree(root, fields.workspace, fields.branch, baseCommit);
+      try {
+        fields.setup = [];
+        const env = { ...process.env, RELAY_ROOT: root, RELAY_TASK_ID: id };
+        for (const command of worktreeSetup) {
+          const result = await runShellCommand(fields.workspace, command, verifyTimeoutSeconds * 1000, env);
+          if (result.timedOut || result.exitCode !== 0) {
+            const exitCode = result.timedOut ? 124 : result.exitCode;
+            throw new Error(`worktree setup failed: ${result.command} (exit ${exitCode}): ${result.outputTail.slice(-500)}`);
+          }
+          fields.setup.push({ command: result.command, exitCode: result.exitCode, durationMs: result.durationMs });
+        }
+      } catch (error) {
+        removeWorktree(root, fields.workspace);
+        deleteBranch(root, fields.branch);
+        throw error;
+      }
     }
     return fields;
   });

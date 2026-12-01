@@ -28,5 +28,8 @@
     "sandbox": null,
     "agent": "codex",
     "model": null
-  }
+  },
+  "worktreeSetup": [
+    "ln -s \"$RELAY_ROOT/node_modules\" node_modules"
+  ]
 }
