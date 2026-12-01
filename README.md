@@ -21,6 +21,35 @@ flowchart TD
     Retry -->|Limit or no progress| Blocked
 ```
 
+## Showcase: real recorded runs
+
+All three come from headless Claude Code sessions (Opus orchestrator) on disposable repos. None of the prompts mention AgentRelay unless noted.
+
+**1. A feature request goes through the full loop.** Prompt: *"Add an LRU cache module `lru.mjs` … with optional per-entry TTL … add thorough node:test tests."*
+
+```
+Claude   relay task create  "Add LRUCache with TTL"   6 acceptance criteria, e.g.
+           - has() does not change recency; get() and set() mark MRU; LRU evicted when over capacity
+           - expired entries behave as missing in get/has/size/keys/delete
+Codex    relay delegate t001        → wrote lru.mjs + lru.test.mjs       (108.9 s, attempt 1)
+Relay    relay evidence t001        → 2 files changed, `npm test` exit 0, full diff saved
+Claude   reads the diff against each criterion → relay verdict t001 accept
+```
+
+**2. Codex is out of quota, so Sonnet takes over.** Same kind of request, with Codex forced to fail with a usage-limit error:
+
+```
+attempt 1  codex   provider-error:quota   (not counted, Codex cooling down 30 min)
+attempt 2  sonnet  completed  → routing reason "codex-cooldown:quota" → verified → accepted
+```
+Codex's partial file was still in the workspace for Sonnet to build on.
+
+**3. A rejected attempt gets corrected.** From `scripts/smoke.mjs` against real Codex: attempt 1 was rejected with *"Also export a `sumAll(numbers)` function and test it"*. Codex resumed its own thread and attempt 2 was accepted. Both attempts are kept as checkpoint commits on `relay/<task>`.
+
+A one-character bug fix skips the relay entirely. Claude just makes the edit, so trivial work costs the same as without the plugin (10.1 s vs 8.4 s, $0.26 vs $0.26 measured).
+
+AgentRelay built most of itself. From ticket 05 onward every change went through `relay task create → delegate → evidence → verdict`. Three tickets passed their own tests but were still rejected after Claude reproduced a real bug, and Codex fixed each one.
+
 ## Prerequisites
 
 - Claude Code, Node.js 20 or newer, and Git.
