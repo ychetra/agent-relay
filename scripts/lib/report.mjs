@@ -9,8 +9,8 @@ import { redact } from './secrets.mjs';
  * }} RelayReport
  */
 
-/** @param {string} text @returns {RelayReport | null} */
-export function parseReport(text) {
+/** @param {string} text @param {(value: string) => string} [redactValue] @returns {RelayReport | null} */
+export function parseReport(text, redactValue = redact) {
   const open = '<relay-report>';
   const end = text.lastIndexOf('</relay-report>');
   if (end < 0) return null;
@@ -26,10 +26,10 @@ export function parseReport(text) {
           typeof test?.command === 'string' && typeof test.passed === 'boolean')) return null;
 
     return {
-      summary: redact(report.summary),
-      filesChanged: report.filesChanged.map(redact),
-      testsRun: report.testsRun.map(({ command, passed }) => ({ command: redact(command), passed })),
-      notes: redact(report.notes),
+      summary: redactValue(report.summary),
+      filesChanged: report.filesChanged.map(redactValue),
+      testsRun: report.testsRun.map(({ command, passed }) => ({ command: redactValue(command), passed })),
+      notes: redactValue(report.notes),
     };
   } catch {
     return null;

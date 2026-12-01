@@ -16,20 +16,21 @@ export { repoRoot } from './git.mjs';
  * } & (
  *   { executor: 'codex', backend: 'codex-plugin', pid: number | null }
  *   | { executor: 'sonnet', backend: 'claude-subagent', model?: string }
+ *   | { executor: import('./sandcastle.mjs').SandcastleAgent, backend: 'sandcastle' }
  * )} RunningAttempt
  * @typedef {{decision: 'accept', at: string} | {decision: 'reject', feedback: string, at: string}} Verdict
- * @typedef {'attempts-exhausted' | 'no-progress' | 'no-executor'} BlockedReason
+ * @typedef {'attempts-exhausted' | 'no-progress' | 'no-executor' | 'sandcastle-preflight'} BlockedReason
  * @typedef {RunningAttempt & {
  *   endedAt: string, durationMs: number, exitCode?: number,
  *   outcome: 'completed' | 'executor-error' | 'cancelled' | 'interrupted' | `provider-error:${import('./codex.mjs').ProviderError}`,
- *   report: import('./report.mjs').RelayReport | null, outputTail: string,
+ *   report: import('./report.mjs').RelayReport | null, outputTail: string, commits?: number,
  *   evidence?: import('./evidence.mjs').Evidence, verdict?: Verdict, checkpoint?: string
  * }} FinishedAttempt
  * @typedef {{command: string, exitCode: number, durationMs: number}} SetupResult
  * @typedef {{
  *   id: string, title: string, kind: string, criteria: string[], brief?: string,
  *   verify: string[] | null, baseCommit: string, workspace: string,
- *   isolated?: true, branch?: string, isolationReason?: 'dirty-main-tree', setup?: SetupResult[], mergeCommit?: string,
+ *   isolated?: true, sandbox?: true, branch?: string, isolationReason?: 'dirty-main-tree', setup?: SetupResult[], mergeCommit?: string,
  *   status: 'planned' | 'correcting' | 'executing' | 'awaiting-executor' | 'awaiting-evaluation'
  *     | 'accepted' | 'blocked' | 'interrupted' | 'cancelled' | 'integrated',
  *   blockedReason?: BlockedReason, extraAttempts?: number,
@@ -192,10 +193,10 @@ export async function createTask(root, fieldsFor) {
   }
 }
 
-/** @template T @param {string} root @param {string} id @param {() => T} transition */
-export async function withTaskLock(root, id, transition) {
+/** @template T @param {string} root @param {string} id @param {() => T} transition @param {number} [waitMs] */
+export async function withTaskLock(root, id, transition, waitMs) {
   taskPath(root, id);
-  return withStateLock(root, `${id}.transition`, `Task ${id} already has a transition in progress.`, transition);
+  return withStateLock(root, `${id}.transition`, `Task ${id} already has a transition in progress.`, transition, waitMs);
 }
 
 /** @template T @param {string} root @param {string} name @param {string} busy @param {() => T} transition @param {number} [waitMs] */
@@ -287,7 +288,8 @@ function lockOwner(lock) {
 /** @param {string} root */
 function activeTasks(root) {
   return taskIds(root).map((id) => loadTask(root, id)).filter((task) =>
-    task.status === 'awaiting-executor' || (task.status === 'executing' && !isInterrupted(task)));
+    task.status === 'awaiting-executor' || (task.status === 'executing' && !isInterrupted(task))
+    || (task.status === 'cancelled' && task.pid && processIsAlive(task.pid)));
 }
 
 /** @param {string} root @param {string} workspace @param {Task[]} [active] */
